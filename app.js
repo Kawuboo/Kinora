@@ -14,7 +14,7 @@ subs:'M2 5h20v14H2ZM6 11h2M12 11h6M6 15h8M17 15h1'
 };
 function icon(name){return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+icons[name]+'"/></svg>'}
 document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon));
-const en={help:'How it works',create:'Create a screening',choose:'Choose a video',drop:'or drop your files here',join:'Join a screening',invite:'Invite',leave:'Leave',resume:'Enable playback',queue:'Playlist',add:'Add videos',private:'Peer-to-peer connection',beta:'Test version'};
+const en={audio:'Audio',subtitles:'Subtitles',help:'How it works',create:'Create a screening',choose:'Choose a video',drop:'or drop your files here',join:'Join a screening',invite:'Invite',leave:'Leave',resume:'Enable playback',queue:'Playlist',add:'Add videos',private:'Peer-to-peer connection',beta:'Test version'};
 let english=localStorage.getItem('kinora-language')==='en';
 const t=(fr,en)=>english?en:fr;
 const v=$('video'), modal=$('modal'), input=$('field'), nick=$('nick');
@@ -49,7 +49,7 @@ function translate(){
  label('lang',t('Switch to English','Passer en français'));label('help',t('Comment ça marche ?','How it works'));label('close',t('Fermer','Close'));label('subs',t('Sous-titres locaux (.srt, .vtt)','Local subtitles (.srt, .vtt)'));label('full',t('Plein écran','Fullscreen'));
  $('role').textContent=host?t('Hôte','Host'):t('Spectateur','Viewer');
  if(active&&host){renderQueue();roster();hostStatus()}
- if(active)renderResolution()
+ if(active){renderResolution();refreshTracks()}
  controls()
 }
 function showRoom(isHost){
@@ -84,18 +84,19 @@ function row(title,action,fn,selected=false){
 }
 function renderQueue(){$('list').replaceChildren(...queue.map((f,i)=>row(f.name,null,()=>loadFile(i,true),i===index)))}
 function loadFile(i,autostart){
- index=i;const file=queue[i];current={key:uid(),name:file.name,size:file.size,type:file.name.split('.').pop().toLowerCase()};
+ index=i;const file=queue[i];current={key:uid(),sourceId:uid(),name:file.name,size:file.size,type:file.name.split('.').pop().toLowerCase()};
  if(src)URL.revokeObjectURL(src);
  // Some operating systems expose MKV files as application/octet-stream.
  // A typed Blob view keeps the original bytes and avoids loading the entire file.
  const source=current.type==='mkv'?file.slice(0,file.size,'video/x-matroska'):file;
- src=URL.createObjectURL(source);
+ src=URL.createObjectURL(source);analyzeFile(file);
  renderQueue();setVideo(src);hostStatus();broadcast(state(true));if(autostart)start()
 }
 function setVideo(url){
  measured=null;desired=null;lastReport='';renderResolution();
  if(host)roster();
- clearSubs();$('title').textContent=current.name;$('unlock').hidden=true;
+ if(selectedSub!=='file'){clearSubs();if(selectedSub)selectSubtitle(selectedSub)}
+ $('title').textContent=current.name;$('unlock').hidden=true;
  v.src=url;v.load()
 }
 function controls(){
@@ -155,7 +156,7 @@ function measureVideo(){
  measured=size;renderResolution();
  if(host)broadcast(state());else reportFrame()
 }
-v.onloadedmetadata=()=>{measureVideo();if(!host)sync(true)};
+v.onloadedmetadata=()=>{measureVideo();onMediaReady();if(!host)sync(true)};
 v.addEventListener('loadeddata',()=>{measureVideo();reportFrame()});
 v.addEventListener('playing',()=>reportPlayer(measured?'playing':'noimage'));
 v.addEventListener('pause',()=>{if(measured&&!v.error)reportPlayer('paused')});
@@ -173,6 +174,10 @@ $('quality').onclick=()=>{
 };
 function playbackError(){
  reportPlayer([3,4].includes(v.error?.code)?'unsupported':'error');
+ if(host&&current?.mkv&&current.type==='mkv'){
+   tryCompatibility();
+   if(scanning||processing){status(t('Préparation du mode compatible…','Preparing compatibility mode…'));return}
+ }
  if(current?.type==='mkv'&&[3,4].includes(v.error?.code)){
    status(t('Ce MKV ne se lit pas ici. Essaie Chrome ou Edge à jour, ou une version MP4 (H.264 et AAC).','Cannot play this MKV here. Try an updated Chrome or Edge, or an MP4 version (H.264 and AAC).'));
  }else status(t('Lecture impossible. Essaie un MP4 H.264/AAC ou vérifie la connexion.','Playback failed. Try MP4 H.264/AAC or check your connection.'));
@@ -190,13 +195,13 @@ v.onvolumechange=controls;
 $('full').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await $('player').requestFullscreen()}catch{toast(t('Plein écran indisponible.','Fullscreen unavailable.'))}};
 v.onended=()=>{if(host&&index+1<queue.length)loadFile(index+1,true)};
 function clearSubs(){if(subtitle){URL.revokeObjectURL(subtitle.src);subtitle.remove();subtitle=null}}
-$('subs').onclick=()=>{if(subtitle){clearSubs();toast(t('Sous-titres désactivés.','Subtitles off.'))}else $('captions').click()};
+$('subs').onclick=()=>{if(current?.mkv){if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});$('subChoice').focus();try{$('subChoice').showPicker?.()}catch{}return}if(subtitle){clearSubs();toast(t('Sous-titres désactivés.','Subtitles off.'))}else $('captions').click()};
 $('captions').onchange=async e=>{
  const file=e.target.files[0];e.target.value='';if(!file)return;
  if(file.size>5000000)return toast(t('Fichier trop volumineux.','File too large.'));
  let data=await file.text();
  if(/\.srt$/i.test(file.name))data='WEBVTT\n\n'+data.replace(/(\d\d:\d\d:\d\d),(\d{3})/g,'$1.$2');
- clearSubs();subtitle=document.createElement('track');subtitle.kind='subtitles';subtitle.src=URL.createObjectURL(new Blob([data],{type:'text/vtt'}));subtitle.default=true;v.append(subtitle);subtitle.track.mode='showing'
+ selectedSub='file';showVtt(data);refreshTracks()
 };
 
 // The host is the sole source of playback state. Guests can request ranges of the current file only.
@@ -217,7 +222,8 @@ function sync(force=false){
 }
 function hostStatus(){
  if(!host)return;
- if(v.error){playbackError();return}
+ if(localFile)$('invite').hidden=true;
+ if(v.error){$('invite').disabled=net==='waiting';playbackError();return}
  if(localFile){$('invite').hidden=true;status(t('Aperçu local · Les invitations nécessitent le site en ligne.','Local preview · Invitations require the hosted site.'));return}
  status(net==='ready'?t('Séance prête · Partage le lien avec tes amis.','Ready · Share the link with friends.'):net==='waiting'?t('Préparation du lien…','Preparing your link…'):t('Lecture locale · Service de connexion indisponible.','Local playback · Connection service unavailable.'));
  $('invite').disabled=net==='waiting';
@@ -287,6 +293,7 @@ function accept(c){
      if(c.removed||m?.op!=='hello'||m.token!==token||locked){send(c,{op:'end'});setTimeout(()=>c.close(),200);return}
      clearTimeout(timeout);guests.set(c,String(m.name||'Ami').replace(/\s+/g,' ').slice(0,24));roster();send(c,state(true));return
    }
+   if(m?.op==='caption'){await sendCaption(c,m);return}
    // A viewer report is display-only and must refer to this file.
    if(m?.op==='player'){
      if(m.key!==current.key||!['ready','playing','paused','blocked','unsupported','noimage','error'].includes(m.result))return;
@@ -298,7 +305,7 @@ function accept(c){
    if(![id,start,end].every(Number.isSafeInteger)||id<1||start<0||end>current.size||end<=start||end-start>524288)return;
    busy++;
    try{
-     const file=queue[index];
+     const file=sourceFile;
      for(let off=start;off<end;off+=15360){
        while(c.open&&(c.dataChannel?.bufferedAmount>524288||c.bufferSize>64))await new Promise(r=>setTimeout(r,15));
        if(!c.open||!guests.has(c)||current.key!==m.key)return;
@@ -337,11 +344,14 @@ async function prepareViewer(){
 function receive(m){
  if(!active||!m)return;
  if(m.op==='end'){fail(t('Salon fermé, verrouillé ou accès interrompu.','Room closed, locked or access ended.'));return}
+ if(m.op==='tracks'&&m.key===current?.key&&Array.isArray(m.subs)){current.subs=m.subs;refreshTracks();return}
+ if(m.op==='caption'){receiveCaption(m);return}
  if(m.op==='state'){
    net='ready';
    if(m.file&&/^[a-f0-9]{32}$/.test(m.file.key)&&Number.isSafeInteger(m.file.size)&&m.file.size>0){
      for(const p of pending.values())p.finish(false);
-     current=m.file;
+     if(!m.file.mkv||current?.sourceId!==m.file.sourceId){selectedSub='';delivery=null;clearSubs()}
+     current=m.file;refreshTracks();
      setVideo('./kinora-media?'+new URLSearchParams({key:current.key,size:current.size,type:current.type}));
    }
    if(m.key!==current?.key||!Number.isFinite(m.at))return;
@@ -357,5 +367,5 @@ function receive(m){
    if(p.offset===p.bytes.length)p.finish(true)
  }
 }
-translate();
+bindTrackMenus();translate();
 if(location.hash)joinBox(location.href);

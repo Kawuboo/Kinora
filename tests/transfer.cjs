@@ -1,8 +1,8 @@
 // Integration test with two isolated app instances, a simulated PeerJS channel,
 // real binary Blob slices, service-worker range logic and Web Streams.
 const {readFileSync}=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
-const code=readFileSync('app.js','utf8'),swCode=readFileSync('sw.js','utf8');
-const make=()=>({dataset:{},hidden:false,lastElementChild:{},classList:{add(){}},style:{},children:[],paused:true,volume:1,
+const code=readFileSync('tracks.js','utf8')+'\n'+readFileSync('app.js','utf8'),swCode=readFileSync('sw.js','utf8');
+const make=()=>({track:{},textTracks:[],remove(){},dataset:{},hidden:false,lastElementChild:{},classList:{add(){}},style:{},children:[],paused:true,volume:1,
  duration:180,readyState:1,currentTime:0,load(){this.currentTime=0;this.paused=true},pause(){this.paused=true},play(){this.paused=false;return Promise.resolve()},
  replaceChildren(...a){this.children=a},append(){},setAttribute(){},addEventListener(name,fn){const prev=this['emit_'+name];this['emit_'+name]=()=>{prev?.();fn()}},showModal(){},close(){}});
 function page(){
@@ -90,6 +90,21 @@ async function run(){
  assert.ok(Buffer.from(await mkv.arrayBuffer()).equals(data.subarray(100,2100176)));
  assert.equal(g.run('pending.size'),0);
  console.log('PASS MP4, WebM and MKV MIME, mixed playlist, MKV range and original bytes');
+ const lines='WEBVTT\\n\\n00:00:00.200 --> 00:00:02.000\\nBonjour!\\n'.repeat(130);
+ h.context.vttText=lines;
+ h.run("catalog={subs:[{id:8,vtt:vttText}],audio:[]};current.subs=[{id:8,codec:'S_TEXT/UTF8',lang:'fra'}];broadcast({op:'tracks',key:current.key,subs:current.subs})");
+ await new Promise(r=>setImmediate(r));
+ g.run("selectSubtitle('8')");
+ await new Promise(r=>setImmediate(r));
+ assert.equal(await (await fetch(g.run('subtitle.src'))).text(),lines);
+ assert.equal(h.run('selectedSub'),'');
+ h.run("swapMedia(new Blob(['compatible MP4'],{type:'video/mp4'}),'2',true)");
+ await new Promise(r=>setImmediate(r));
+ assert.equal(g.run('current.type'),'mp4');
+ assert.equal(await (await request('')).text(),'compatible MP4');
+ assert.equal(await (await fetch(g.run('subtitle.src'))).text(),lines);
+ assert.equal(g.run('v.paused'),true);
+ console.log('PASS independent subtitle request, language preserved and switched media bytes');
  h.run('locked=true');
  let rejected=false;
  h.context.blocked={on(k,f){this[k]=f},open:true,send(m){rejected=m.op==='end'},close(){this.close?.()}};

@@ -7,9 +7,10 @@
 <meta name="referrer" content="no-referrer">
 <title>Kinora</title>
 <link rel="icon" href="mark.svg">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 <script src="night.js" defer></script>
-<script src="app.js?v=3" defer></script>
+<script src="tracks.js?v=1" defer></script>
+<script src="app.js?v=4" defer></script>
 </head>
 <body>
 <canvas id="night" aria-hidden="true"></canvas>
@@ -38,6 +39,14 @@
 <button id="subs"><i data-icon="subs"></i></button><button id="full"><i data-icon="full"></i></button>
 </div></div>
 <div class="info"><span aria-live="polite" id="status"></span><button id="quality" type="button" hidden></button></div>
+<div id="tracks" hidden>
+<div class="languages">
+<label id="audioLabel"><span data-t="audio">Son</span><select id="audioChoice"></select></label>
+<label><span data-t="subtitles">Sous-titres</span><select id="subChoice"></select></label>
+<button class="soft" id="convert" hidden>Mode MP4</button>
+</div>
+<p id="trackNote" role="status"></p>
+</div>
 <div id="hostTools"><div class="topline"><h3 data-t="queue">File de lecture</h3><button id="add" class="bare"><i data-icon="plus"></i><span data-t="add">Ajouter</span></button></div><div id="list"></div>
 <div class="topline"><h3 id="count"></h3><button class="bare" id="lock"></button></div><div id="people"></div></div>
 </section>
