@@ -1,7 +1,7 @@
 // Integration test with two isolated app instances, a simulated PeerJS channel,
 // real binary Blob slices, service-worker range logic and Web Streams.
 const {readFileSync}=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
-const code=readFileSync('tracks.js','utf8')+'\n'+readFileSync('app.js','utf8'),swCode=readFileSync('sw.js','utf8');
+const code=readFileSync('subtitles.js','utf8')+'\n'+readFileSync('tracks.js','utf8')+'\n'+readFileSync('app.js','utf8'),swCode=readFileSync('sw.js','utf8');
 const make=()=>({track:{},textTracks:[],remove(){},dataset:{},hidden:false,lastElementChild:{},classList:{add(){}},style:{},children:[],paused:true,volume:1,
  duration:180,readyState:1,currentTime:0,load(){this.currentTime=0;this.paused=true},pause(){this.paused=true},play(){this.paused=false;return Promise.resolve()},
  replaceChildren(...a){this.children=a},append(){},setAttribute(){},addEventListener(name,fn){const prev=this['emit_'+name];this['emit_'+name]=()=>{prev?.();fn()}},showModal(){},close(){}});
@@ -104,6 +104,24 @@ async function run(){
  assert.equal(await (await request('')).text(),'compatible MP4');
  assert.equal(await (await fetch(g.run('subtitle.src'))).text(),lines);
  assert.equal(g.run('v.paused'),true);
+ const separate = new File(['1\\n00:00:00,050 --> 00:00:02,700\\nLe salon'], 'fr.srt');
+ h.context.separate=separate;
+ await h.run('importSub(separate,false)');
+ await new Promise(r=>setImmediate(r));
+ assert.equal(g.run('current.subs.length'),1,'private import must not be broadcast');
+ await h.run('importSub(separate,true)');
+ await new Promise(r=>setImmediate(r));
+ assert.equal(g.run('current.subs.length'),2);
+ assert.equal(g.run('selectedSub'),'8');
+ g.run("selectSubtitle('-1')");
+ await new Promise(r=>setImmediate(r));
+ const shared=await (await fetch(g.run('subtitle.src'))).text();
+ assert.ok(shared.includes('00:00:00.050 --> 00:00:02.700'));
+ assert.ok(shared.includes('Le salon'));
+ g.run("selectSubtitle('')");
+ assert.equal(g.run('subtitle'),null);
+ assert.equal(h.run('selectedSub'),'-1');
+ console.log('PASS private versus shared captions and independent selection');
  console.log('PASS independent subtitle request, language preserved and switched media bytes');
  h.run('locked=true');
  let rejected=false;

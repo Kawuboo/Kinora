@@ -7,10 +7,11 @@
 <meta name="referrer" content="no-referrer">
 <title>Kinora</title>
 <link rel="icon" href="mark.svg">
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 <script src="night.js" defer></script>
-<script src="tracks.js?v=1" defer></script>
-<script src="app.js?v=4" defer></script>
+<script src="subtitles.js?v=1" defer></script>
+<script src="tracks.js?v=2" defer></script>
+<script src="app.js?v=5" defer></script>
 </head>
 <body>
 <canvas id="night" aria-hidden="true"></canvas>
@@ -30,6 +31,7 @@
 <div class="topline"><div class="title"><small id="role"></small><h2 id="title"></h2></div><div class="actions"><button class="primary" id="invite"><i data-icon="link"></i><span data-t="invite">Inviter</span></button><button id="leave" class="soft"><i data-icon="exit"></i><span data-t="leave">Quitter</span></button></div></div>
 <div id="player">
 <video id="video" playsinline preload="auto" disablepictureinpicture></video>
+<canvas id="picture" hidden aria-hidden="true"></canvas>
 <button class="primary" hidden id="unlock" data-t="resume">Activer la lecture</button>
 <div id="controls">
 <button id="play"><i data-icon="play"></i></button><span id="time">0:00</span>
@@ -43,9 +45,11 @@
 <div class="languages">
 <label id="audioLabel"><span data-t="audio">Son</span><select id="audioChoice"></select></label>
 <label><span data-t="subtitles">Sous-titres</span><select id="subChoice"></select></label>
+<button class="soft" id="shareSubs" data-t="shareSubs" hidden>Partager des sous-titres</button>
 <button class="soft" id="convert" hidden>Mode MP4</button>
 </div>
 <p id="trackNote" role="status"></p>
+<p hidden id="captionHint"></p>
 </div>
 <div id="hostTools"><div class="topline"><h3 data-t="queue">File de lecture</h3><button id="add" class="bare"><i data-icon="plus"></i><span data-t="add">Ajouter</span></button></div><div id="list"></div>
 <div class="topline"><h3 id="count"></h3><button class="bare" id="lock"></button></div><div id="people"></div></div>
@@ -53,7 +57,8 @@
 </main>
 <footer><span><i data-icon="shield"></i><span data-t="private">Connexion pair à pair</span></span><span data-t="beta">Version de test</span></footer>
 <input hidden multiple id="files" type="file" accept=".mp4,.mkv,.webm,video/mp4,video/x-matroska,video/matroska,video/webm">
-<input hidden id="captions" type="file" accept=".vtt,.srt">
+<input hidden id="captions" type="file" accept=".vtt,.srt,.ass,.ssa">
+<input hidden id="sharedFile" type="file" accept=".vtt,.srt,.ass,.ssa">
 <dialog id="modal"><form id="form"><div class="topline"><h2 id="heading"></h2><button id="close" type="button"><i data-icon="x"></i></button></div>
 <div id="description"></div><input id="field" class="field" hidden><input id="nick" class="field" hidden maxlength="24" autocomplete="nickname"><button class="primary" id="confirm" type="submit">OK</button></form></dialog>
 <div hidden role="status" id="toast"></div>

@@ -66,3 +66,8 @@ main{grid-template-columns:minmax(0,1fr)}
 .languages select:focus-visible{outline:2px solid var(--lav)}
 #trackNote{line-height:1.45;color:var(--muted);margin:9px 0 16px;font-size:.9rem}
 #convert{height:44px;color:var(--lav)}
+
+#picture{position:absolute;top:0;left:0;width:100%;object-fit:contain;pointer-events:none}
+#shareSubs{min-height:44px;color:var(--lav)}
+@media(max-width:650px){#shareSubs,#convert{flex:1 1 auto}}
+#captionHint{font-size:.9rem;line-height:1.45;color:#c8bedf;margin:8px 0 16px}#trackNote:empty{margin:0}

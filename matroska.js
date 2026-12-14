@@ -17,6 +17,43 @@ function vint(a,at,keepMarker=false){
  for(let j=1;j<n;j++)value=value*256+a[at+j];
  return [value,n]
 }
+async function unpack(raw,compression){
+ if(!compression)return raw;
+ if(compression.algo===3)return join(compression.header||bytes(0),raw);
+ requireValid(compression.algo===0);
+ const stream=new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate'));
+ const reader=stream.getReader(),chunks=[];let total=0;
+ while(true){
+   const {done,value}=await reader.read();if(done)break;
+   total+=value.length;
+   if(total>2097152){await reader.cancel();throw Error('subtitle size')}
+   chunks.push(value)
+ }
+ return join(...chunks)
+}
+// Only read the display set near the requested time. Avoid storing decoded
+// bitmaps for an entire film. Coalesce segments with matching timestamps.
+async function pictureAt({file,images,origin},id,ms){
+ const t=images.get(id),a=t.frames;
+ let lo=0,hi=a.length;
+ while(lo<hi){const mid=(lo+hi)>>1;if(a[mid].pts<=ms+origin)lo=mid+1;else hi=mid}
+ let i=lo-1;
+ const next=lo<a.length?a[lo].pts-origin:86400000;
+ if(i<0)return {from:-1,until:next};
+ while(i>0&&a[i-1].pts===a[i].pts)i--;
+ const from=a[i].pts-origin,until=a[i].duration?Math.min(next,from+a[i].duration):next;
+ if(ms>=until)return {from:until,until:next};
+ const parts=[];let total=0;
+ for(let k=i;k<lo;k++){
+   const {offset,length}=a[k];
+   const raw=new Uint8Array(await file.slice(offset,offset+length).arrayBuffer());
+   const part=await unpack(raw,t.compression);
+   total+=part.length;requireValid(total<2100000);parts.push(part)
+ }
+ const packet=join(...parts);let binary='';
+ for(let k=0;k<packet.length;k+=8192)binary+=String.fromCharCode(...packet.subarray(k,k+8192));
+ return {from,until,packet:btoa(binary)}
+}
 class Reader{
  constructor(file,progress){this.file=file;this.progress=progress;this.base=0;this.data=bytes(0)}
  async get(p,n){
@@ -44,6 +81,24 @@ class Reader{
    let num=0;for(const b of await this.raw(e))num=num*256+b;
    requireValid(Number.isSafeInteger(num));return num
  }
+ async encoding(entry){
+   // A single content compression applied to individual blocks, never encryption.
+   let result=null;
+   for await(const e of this.items(entry.p,entry.end)){
+     if(e.id!==0x6240)continue;
+     if(result)return null;
+     for await(const k of this.items(e.p,e.end)){
+       if(k.id===0x5035||(k.id===0x5032&&await this.num(k)!==1))return null;
+       if(k.id!==0x5034)continue;
+       result={algo:0};
+       for await(const item of this.items(k.p,k.end)){
+         if(item.id===0x4254)result.algo=await this.num(item);
+         if(item.id===0x4255)result.header=await this.raw(item)
+       }
+     }
+   }
+   return result
+ }
  async track(entry){
    const tr={channels:1,enabled:true,preferred:true,frames:[],private:bytes(0)};
    for await(const e of this.items(entry.p,entry.end)){
@@ -57,7 +112,7 @@ class Reader{
        case 0x23e383:tr.interval=(await this.num(e))/1e6;break;
        case 0xb9:tr.enabled=!!(await this.num(e));break;
        case 0x88:tr.preferred=!!(await this.num(e));break;
-       case 0x6d80:tr.encoded=true;break;
+       case 0x6d80:tr.encoded=true;tr.compression=await this.encoding(e);break;
        case 0xe0:case 0xe1:
          for await(const meta of this.items(e.p,e.end)){
            if(meta.id===0xb0)tr.width=await this.num(meta);
@@ -106,9 +161,17 @@ class Reader{
      requireValid(length>0&&offset+length<=e.end&&t.frames.length<2000000);
      const sample={offset,length,key,pts:Math.round(pts+(j?j*step:0))};
      if(t.kind===17){
-       requireValid(length<65536&&t.frames.length<40000,'subtitles');
-       sample.content=new TextDecoder().decode(await this.get(offset,length));
+       if(t.failed)return;
        sample.duration=duration;
+       try{
+         requireValid(length<=2097152&&t.frames.length<60000);
+         if(t.codec!=='S_HDMV/PGS'){
+           const decoded=await unpack(await this.get(offset,length),t.compression);
+           t.textBytes=(t.textBytes||0)+decoded.length;
+           requireValid(t.textBytes<=6000000);
+           sample.content=new TextDecoder().decode(decoded)
+         }
+       }catch{t.failed=true;t.frames.length=0;return}
      }
      t.frames.push(sample);
      offset+=length
@@ -147,7 +210,10 @@ class Reader{
        }
        tracks.sort((a,b)=>Number(b.preferred)-Number(a.preferred));
        this.entries=tracks;
-       this.tracks=tracks.filter(t=>!t.encoded&&(t.kind===1||t.kind===2||(t.kind===17&&['S_TEXT/UTF8','S_TEXT/ASS','S_TEXT/SSA','S_TEXT/WEBVTT'].includes(t.codec))));
+       const formats=['S_TEXT/UTF8','S_TEXT/ASS','S_TEXT/SSA','S_TEXT/WEBVTT','S_HDMV/PGS','S_SSA','S_ASS','S_TEXT/ASCII'];
+       this.tracks=tracks.filter(t=>t.kind===17
+         ?formats.includes(t.codec)&&(!t.encoded||[0,3].includes(t.compression?.algo))
+         :t.kind===1||t.kind===2);
        requireValid(this.tracks.length<=64)
      }
      if(e.id===0x1f43b675){requireValid(this.tracks);await this.cluster(e)}
@@ -243,7 +309,7 @@ function vtt(t,origin){
  for(let i=0;i<f.length;i++){
    const item=f[i],start=item.pts-origin,end=start+(item.duration||Math.min(5000,(f[i+1]?.pts-item.pts)||4000));
    let cue=item.content.replace(/\r/g,'');
-   if(t.codec==='S_TEXT/ASS'||t.codec==='S_TEXT/SSA'){
+   if(['S_TEXT/ASS','S_TEXT/SSA','S_ASS','S_SSA'].includes(t.codec)){
      cue=cue.split(',').slice(8).join(',').replace(/\{[^}]*\}/g,'').replace(/\\[Nn]/g,'\n').replace(/\\h/g,' ')
    }
    cue=cue.replace(/<[^>]*>/g,'').replace(/\n+/g,'\n').replace(/-->/g,'→').trim();
@@ -253,11 +319,11 @@ function vtt(t,origin){
  return result
 }
 function audioOK(t){
- return t.frames.length>0&&t.rate>0&&t.rate<65536&&t.channels>0&&t.channels<=16&&
+ return !t.encoded&&t.frames.length>0&&t.rate>0&&t.rate<65536&&t.channels>0&&t.channels<=16&&
    ((t.codec==='A_AAC'&&t.private.length>=2&&t.private.length<100)||t.codec==='A_MPEG/L3'||(t.codec==='A_OPUS'&&t.private.length>=19))
 }
 function videoOK(t){
- return t&&t.width>0&&t.height>0&&t.width<=65535&&t.height<=65535&&t.private[0]===1&&['V_MPEG4/ISO/AVC','V_MPEGH/ISO/HEVC'].includes(t.codec)
+ return t&&!t.encoded&&t.width>0&&t.height>0&&t.width<=65535&&t.height<=65535&&t.private[0]===1&&['V_MPEG4/ISO/AVC','V_MPEGH/ISO/HEVC'].includes(t.codec)
 }
 
 // Re-encode only when the host explicitly selects stereo AAC.
@@ -300,12 +366,30 @@ async function handle({data}){
    const audio=tracks.filter(t=>t.kind===2&&t.frames.length);
    let origin=video.frames[0].pts;
    for(const t of [video,...audio])for(const s of t.frames)origin=Math.min(origin,s.pts);
-   const subs=tracks.filter(t=>t.kind===17&&t.frames.length).map(t=>({...describe(t),vtt:vtt(t,origin)}));
-   const unsupportedSubs=reader.entries.filter(t=>t.kind===17).length-subs.length;
+   const subs=[],images=new Map(),unreadable=[];
+   for(const tr of reader.entries.filter(t=>t.kind===17)){
+     try{
+       requireValid(!tr.failed&&tr.frames.length);
+       tr.frames.sort((a,b)=>a.pts-b.pts);
+       if(tr.codec==='S_HDMV/PGS'){
+         images.set(tr.id,tr);subs.push({...describe(tr),picture:true});
+       }else{
+         const data=vtt(tr,origin);requireValid(data.includes('-->'));
+         subs.push({...describe(tr),vtt:data});
+         tr.frames.length=0
+       }
+     }catch{unreadable.push({...describe(tr),unsupported:true})}
+   }
+   const unsupportedSubs=unreadable.length;
    reader.data=bytes(0);
-   session={file:data.file,video,audio,origin};
-   postMessage({catalog:{audio:audio.map(describe),subs,unsupportedSubs,video:video.codec,canPack:!!videoOK(video),audioTotal:reader.entries.filter(t=>t.kind===2).length}});
+   session={file:data.file,video,audio,origin,images};
+   postMessage({catalog:{audio:audio.map(describe),subs,unsupportedSubs,unreadable,video:video.codec,canPack:!!videoOK(video),audioTotal:reader.entries.filter(t=>t.kind===2).length}});
    return
+ }
+ if(data.bitmap){
+   let picture;
+   try{picture=await pictureAt(session,data.id,data.ms)}catch{picture={error:true}}
+   postMessage({bitmap:data.bitmap,picture});return
  }
  const {file,video,audio,origin}=session;
  const chosen=audio.find(t=>t.id===data.id);
@@ -319,5 +403,5 @@ async function handle({data}){
  const result=mp4(file,sound?[video,sound]:[video],origin,extra);
  postMessage({result,id:data.id,stereo:!!data.stereo})
 }
-if(typeof module!=='undefined')module.exports={Reader,mp4,vtt,readADTS,handle};
+if(typeof module!=='undefined')module.exports={Reader,mp4,vtt,readADTS,handle,unpack,pictureAt};
 else self.onmessage=e=>handle(e).catch(err=>postMessage({error:err.message||'invalid'}));

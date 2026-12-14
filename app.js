@@ -14,7 +14,7 @@ subs:'M2 5h20v14H2ZM6 11h2M12 11h6M6 15h8M17 15h1'
 };
 function icon(name){return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+icons[name]+'"/></svg>'}
 document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon));
-const en={audio:'Audio',subtitles:'Subtitles',help:'How it works',create:'Create a screening',choose:'Choose a video',drop:'or drop your files here',join:'Join a screening',invite:'Invite',leave:'Leave',resume:'Enable playback',queue:'Playlist',add:'Add videos',private:'Peer-to-peer connection',beta:'Test version'};
+const en={shareSubs:'Share subtitles',audio:'Audio',subtitles:'Subtitles',help:'How it works',create:'Create a screening',choose:'Choose a video',drop:'or drop your files here',join:'Join a screening',invite:'Invite',leave:'Leave',resume:'Enable playback',queue:'Playlist',add:'Add videos',private:'Peer-to-peer connection',beta:'Test version'};
 let english=localStorage.getItem('kinora-language')==='en';
 const t=(fr,en)=>english?en:fr;
 const v=$('video'), modal=$('modal'), input=$('field'), nick=$('nick');
@@ -46,7 +46,7 @@ function translate(){
  document.documentElement.lang=english?'en':'fr';
  document.querySelectorAll('[data-t]').forEach(n=>{n.dataset.fr??=n.textContent;n.textContent=t(n.dataset.fr,en[n.dataset.t])});
  $('lang').lastElementChild.textContent=t('FR','EN');
- label('lang',t('Switch to English','Passer en français'));label('help',t('Comment ça marche ?','How it works'));label('close',t('Fermer','Close'));label('subs',t('Sous-titres locaux (.srt, .vtt)','Local subtitles (.srt, .vtt)'));label('full',t('Plein écran','Fullscreen'));
+ label('lang',t('Switch to English','Passer en français'));label('help',t('Comment ça marche ?','How it works'));label('close',t('Fermer','Close'));label('subs',t('Sous-titres','Subtitles'));label('full',t('Plein écran','Fullscreen'));
  $('role').textContent=host?t('Hôte','Host'):t('Spectateur','Viewer');
  if(active&&host){renderQueue();roster();hostStatus()}
  if(active){renderResolution();refreshTracks()}
@@ -194,16 +194,9 @@ $('sound').onclick=()=>{v.muted=!v.muted;if(!v.muted&&!v.volume){v.volume=1;$('v
 v.onvolumechange=controls;
 $('full').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await $('player').requestFullscreen()}catch{toast(t('Plein écran indisponible.','Fullscreen unavailable.'))}};
 v.onended=()=>{if(host&&index+1<queue.length)loadFile(index+1,true)};
-function clearSubs(){if(subtitle){URL.revokeObjectURL(subtitle.src);subtitle.remove();subtitle=null}}
-$('subs').onclick=()=>{if(current?.mkv){if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});$('subChoice').focus();try{$('subChoice').showPicker?.()}catch{}return}if(subtitle){clearSubs();toast(t('Sous-titres désactivés.','Subtitles off.'))}else $('captions').click()};
-$('captions').onchange=async e=>{
- const file=e.target.files[0];e.target.value='';if(!file)return;
- if(file.size>5000000)return toast(t('Fichier trop volumineux.','File too large.'));
- let data=await file.text();
- if(/\.srt$/i.test(file.name))data='WEBVTT\n\n'+data.replace(/(\d\d:\d\d:\d\d),(\d{3})/g,'$1.$2');
- selectedSub='file';showVtt(data);refreshTracks()
-};
-
+function clearSubs(){clearDisplay();if(subtitle){URL.revokeObjectURL(subtitle.src);subtitle.remove();subtitle=null}}
+$('subs').onclick=()=>{if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});$('subChoice').focus();try{$('subChoice').showPicker?.()}catch{}};
+ 
 // The host is the sole source of playback state. Guests can request ranges of the current file only.
 function send(c,m){if(c?.open)try{c.send(m)}catch{c.close()}}
 function broadcast(m){for(const c of guests.keys())send(c,m)}
@@ -344,13 +337,13 @@ async function prepareViewer(){
 function receive(m){
  if(!active||!m)return;
  if(m.op==='end'){fail(t('Salon fermé, verrouillé ou accès interrompu.','Room closed, locked or access ended.'));return}
- if(m.op==='tracks'&&m.key===current?.key&&Array.isArray(m.subs)){current.subs=m.subs;refreshTracks();return}
+ if(m.op==='tracks'&&m.key===current?.key&&Array.isArray(m.subs)){current.subs=m.subs;current.scanned=!!m.scanned;refreshTracks();return}
  if(m.op==='caption'){receiveCaption(m);return}
  if(m.op==='state'){
    net='ready';
    if(m.file&&/^[a-f0-9]{32}$/.test(m.file.key)&&Number.isSafeInteger(m.file.size)&&m.file.size>0){
      for(const p of pending.values())p.finish(false);
-     if(!m.file.mkv||current?.sourceId!==m.file.sourceId){selectedSub='';delivery=null;clearSubs()}
+     if(current?.sourceId!==m.file.sourceId){selectedSub='';delivery=null;clearSubs();trackNote('')}
      current=m.file;refreshTracks();
      setVideo('./kinora-media?'+new URLSearchParams({key:current.key,size:current.size,type:current.type}));
    }

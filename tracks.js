@@ -4,30 +4,35 @@
 let mkvWorker=null,catalog=null,sourceFile=null,processing=false,attempted=false,scanning=false;
 let selectedSub='',delivery=null,resumeAt=null;
 function stopAnalysis(){
+ for(const done of pictureJobs.values())done({error:true});
  mkvWorker?.terminate();mkvWorker=null;processing=false;scanning=false;
 }
 function trackTitle(item,i){
  const codes={fra:'FR',fre:'FR',eng:'EN',jpn:'JA',deu:'DE',ger:'DE',ita:'IT',spa:'ES',ara:'AR',kor:'KO',zho:'ZH',chi:'ZH',und:''};
  const lang=codes[item.lang]??String(item.lang||'').toUpperCase();
- return [lang,item.name||t('Piste ','Track ')+(i+1),String(item.codec||'').replace(/^A_|^S_TEXT\//,'')].filter(Boolean).join(' · ')
+ return [lang,item.name||t('Piste ','Track ')+(i+1),item.picture?'PGS':String(item.codec||'').replace(/^A_|^S_TEXT\//,'')].filter(Boolean).join(' · ')
 }
 function option(select,value,name,disabled=false){
  const item=document.createElement('option');item.value=value;item.textContent=name;item.disabled=disabled;select.append(item)
 }
 function refreshTracks(){
- const enabled=!!current?.mkv;
+ const enabled=!!current;
  $('tracks').hidden=!enabled;
  if(!enabled)return;
  const audio=$('audioChoice'),captions=$('subChoice');
- $('audioLabel').hidden=!host;
+ $('audioLabel').hidden=!host||!current.mkv;
+ $('shareSubs').hidden=!host;
  $('convert').hidden=!host||!catalog?.canPack;
  $('convert').disabled=processing;
  $('convert').textContent=current.type==='mp4'?t('Revenir au MKV','Restore MKV'):t('Mode MP4','MP4 mode');
  audio.replaceChildren();captions.replaceChildren();
  option(captions,'',t('Désactivés','Off'));
  const subs=current.subs||[];
- subs.forEach((s,i)=>option(captions,String(s.id),trackTitle(s,i)));
- option(captions,'file',t('Importer un SRT ou VTT…','Load SRT or VTT…'));
+ const hint=$('captionHint');
+ hint.hidden=!current.mkv||subs.some(s=>!s.unsupported)||!current.scanned;
+ hint.textContent=subs.length?t('Pistes détectées mais non lisibles. Un fichier SRT ou VTT peut les remplacer.','These tracks cannot be read. Try a separate SRT or VTT file.'):t('Aucune piste intégrée détectée. L’hôte peut partager un fichier SRT, VTT, ASS ou SSA.','No embedded subtitles found. The host can share an SRT, VTT, ASS or SSA file.');
+ subs.forEach((s,i)=>option(captions,String(s.id),trackTitle(s,i)+(s.unsupported?t(' · Non pris en charge',' · Unsupported'):''),!!s.unsupported));
+ option(captions,'file',t('Importer pour moi…','Load for me…'));
  captions.value=selectedSub;
  if(!host)return;
  option(audio,'',t('Son d’origine','Original audio'));
@@ -42,17 +47,18 @@ function refreshTracks(){
 function trackNote(msg){$('trackNote').textContent=msg}
 function analyzeFile(file){
  stopAnalysis();catalog=null;attempted=false;resumeAt=null;selectedSub='';delivery=null;
- sourceFile=file;trackNote('');
+ extras=[];nextExtra=-1;sourceFile=file;current.subs=[];trackNote('');
  if(current.type!=='mkv'){refreshTracks();return}
  current.mkv=true;current.subs=[];refreshTracks();
  if(typeof Worker==='undefined')return;
  scanning=true;
  const error=()=>{stopAnalysis();trackNote(t('Analyse MKV indisponible. Essaie un MP4 H.264/AAC.','MKV scan unavailable. Try MP4 H.264/AAC.'));refreshTracks()};
  try{
-   const worker=mkvWorker=new Worker('./matroska.js?v=1');
+   const worker=mkvWorker=new Worker('./matroska.js?v=2');
    worker.onerror=()=>{if(mkvWorker===worker)error()};
    worker.onmessage=({data:m})=>{
      if(worker!==mkvWorker)return;
+     if(m.bitmap){finishPicture(m);return}
      if(m.percent!==undefined){trackNote(t('Analyse des pistes… ','Reading tracks… ')+m.percent+' %');return}
      if(m.converting!==undefined){trackNote(t('Préparation du son AAC… ','Preparing AAC audio… ')+m.converting+' %');return}
      if(m.error){
@@ -62,16 +68,17 @@ function analyzeFile(file){
        trackNote(m.error==='aac'?t('Conversion audio impossible. Essaie une autre piste ou un MP4 avec du son AAC.','Audio conversion failed. Try another track or an MP4 with AAC audio.'):t('Cette piste ne peut pas être préparée. Essaie le son AAC stéréo.','Cannot prepare this track. Try stereo AAC.'));return
      }
      if(m.catalog){
-       scanning=false;catalog=m.catalog;
-       current.subs=catalog.subs.map(({id,lang,name,codec})=>({id,lang,name,codec}));
-       refreshTracks();broadcast({op:'tracks',key:current.key,subs:current.subs});
+       scanning=false;catalog=m.catalog;current.scanned=true;
+       listSubs();
        const notes=[];
        if(!catalog.canPack)notes.push(t('Mode MP4 indisponible pour cette vidéo.','MP4 mode unavailable for this video.'));
-       if(catalog.unsupportedSubs)notes.push(t('Certaines pistes ne sont pas en texte. Importe un SRT ou VTT pour les remplacer.','Some captions are not text. Load an SRT or VTT instead.'));
+       if(catalog.unsupportedSubs)notes.push(t('Une piste est illisible ici. Tu peux partager un fichier séparé.','Some tracks are unsupported. You can share a separate file.'));
        if(catalog.audioTotal&&!catalog.audio.some(a=>a.compatible))notes.push(t('Choisis une piste AAC stéréo dans le menu Son.','Select a stereo AAC option under Audio.'));
        if(!notes.length)notes.push(t('Le son choisi par l’hôte s’applique à la séance.','Audio selection applies to the whole room.'));
        trackNote(notes.join(' '));
-       if(v.error||v.readyState>=1&&!v.videoWidth||(!v.readyState&&!v.canPlayType('video/x-matroska')))tryCompatibility();
+       const auto=catalog.video==='V_MPEG4/ISO/AVC'&&v.paused&&!v.currentTime&&
+         (!catalog.audioTotal||catalog.audio.some(a=>a.compatible&&a.codec==='A_AAC'));
+       if(auto||v.error||v.readyState>=1&&!v.videoWidth||(!v.readyState&&!v.canPlayType('video/x-matroska')))tryCompatibility();
        return
      }
      if(m.result){
@@ -87,7 +94,7 @@ function analyzeFile(file){
 function tryCompatibility(){
  if(!host||!current?.mkv||current.type!=='mkv'||processing||attempted||!catalog?.canPack)return;
  attempted=true;
- const track=catalog.audio.find(a=>a.compatible);
+ const track=catalog.audio.find(a=>a.compatible&&a.codec==='A_AAC')||catalog.audio.find(a=>a.compatible);
  if(catalog.audioTotal&&!track){
    if(v.error)status(t('Choisis une piste audio ci-dessous.','Choose an audio track below.'));
    trackNote(t('Pour démarrer, sélectionne une piste AAC stéréo dans Son.','To start, select a stereo AAC track in Audio.'));return
@@ -130,7 +137,8 @@ function selectSubtitle(value){
  if(value==='file'){$('captions').click();return}
  if(!current.subs?.some(a=>String(a.id)===value)){selectedSub='';return}
  const id=Number(value);
- if(host){const track=catalog?.subs.find(s=>s.id===id);if(track)showVtt(track.vtt)}
+ if(current.subs.find(s=>s.id===id)?.picture){startDisplay(id);return}
+ if(host){const track=extras.find(s=>s.id===id)||catalog?.subs.find(s=>s.id===id);if(track?.vtt)showVtt(track.vtt)}
  else{
    delivery={id,data:'',key:current.key,request:uid()};
    send(upstream,{op:'caption',id,key:current.key,request:delivery.request})
@@ -138,21 +146,33 @@ function selectSubtitle(value){
 }
 async function sendCaption(c,m){
  if(m.key!==current?.key||typeof m.request!=='string'||m.request.length!==32)return;
- const track=catalog?.subs.find(t=>t.id===m.id);
+ const track=extras.find(t=>t.id===m.id)||catalog?.subs.find(t=>t.id===m.id);
  if(!track)return;
+ if(track.picture&&(!Number.isSafeInteger(m.ms)||m.ms<0||m.ms>86400000||c.fetchingBitmap))return;
  c.captionRequest=m.request;
- for(let i=0;i<track.vtt.length;i+=3000){
+ let body=track.vtt;
+ if(track.picture){
+   c.fetchingBitmap=true;
+   try{body=JSON.stringify(await getPicture(m.id,m.ms))}finally{c.fetchingBitmap=false}
+ }
+ if(typeof body!=='string')return;
+ for(let i=0;i<body.length;i+=3000){
    while(c.open&&guests.has(c)&&c.captionRequest===m.request&&c.dataChannel?.bufferedAmount>524288)await new Promise(r=>setTimeout(r,20));
    if(!c.open||!guests.has(c)||c.captionRequest!==m.request||m.key!==current?.key)return;
-   send(c,{op:'caption',key:m.key,request:m.request,i,part:track.vtt.slice(i,i+3000),last:i+3000>=track.vtt.length})
+   send(c,{op:'caption',key:m.key,request:m.request,i,part:body.slice(i,i+3000),last:i+3000>=body.length})
  }
 }
 function receiveCaption(m){
  if(!delivery||delivery.key!==current?.key||m.key!==delivery.key||delivery.request!==m.request||m.i!==delivery.data.length||typeof m.part!=='string'||m.i+m.part.length>3000000)return;
  delivery.data+=m.part;
- if(m.last){showVtt(delivery.data);delivery=null}
+ if(m.last){
+   const result=delivery;delivery=null;
+   if(result.image){try{applyPicture(JSON.parse(result.data))}catch{applyPicture(null)}}
+   else showVtt(result.data)
+ }
 }
 function bindTrackMenus(){
+ bindImports();
  $('convert').onclick=()=>{if(current.type==='mp4')restoreSource();else{attempted=false;tryCompatibility()}};
  $('audioChoice').onchange=e=>{
    const option=e.target.value;
