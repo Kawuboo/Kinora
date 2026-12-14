@@ -7,9 +7,9 @@
 <meta name="referrer" content="no-referrer">
 <title>Kinora</title>
 <link rel="icon" href="mark.svg">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=3">
 <script src="night.js" defer></script>
-<script src="app.js?v=2" defer></script>
+<script src="app.js?v=3" defer></script>
 </head>
 <body>
 <canvas id="night" aria-hidden="true"></canvas>
@@ -37,7 +37,7 @@
 <input type="range" aria-label="Volume" id="volume" min="0" max="1" step=".01" value="1">
 <button id="subs"><i data-icon="subs"></i></button><button id="full"><i data-icon="full"></i></button>
 </div></div>
-<div class="info"><span aria-live="polite" id="status"></span><span id="quality"></span></div>
+<div class="info"><span aria-live="polite" id="status"></span><button id="quality" type="button" hidden></button></div>
 <div id="hostTools"><div class="topline"><h3 data-t="queue">File de lecture</h3><button id="add" class="bare"><i data-icon="plus"></i><span data-t="add">Ajouter</span></button></div><div id="list"></div>
 <div class="topline"><h3 id="count"></h3><button class="bare" id="lock"></button></div><div id="people"></div></div>
 </section>

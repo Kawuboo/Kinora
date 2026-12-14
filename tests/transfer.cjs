@@ -4,7 +4,7 @@ const {readFileSync}=require('node:fs'),vm=require('node:vm'),assert=require('no
 const code=readFileSync('app.js','utf8'),swCode=readFileSync('sw.js','utf8');
 const make=()=>({dataset:{},hidden:false,lastElementChild:{},classList:{add(){}},style:{},children:[],paused:true,volume:1,
  duration:180,readyState:1,currentTime:0,load(){this.currentTime=0;this.paused=true},pause(){this.paused=true},play(){this.paused=false;return Promise.resolve()},
- replaceChildren(...a){this.children=a},append(){},setAttribute(){},addEventListener(){},showModal(){},close(){}});
+ replaceChildren(...a){this.children=a},append(){},setAttribute(){},addEventListener(name,fn){const prev=this['emit_'+name];this['emit_'+name]=()=>{prev?.();fn()}},showModal(){},close(){}});
 function page(){
  const elements={},sw={controller:{},async register(url){this.controller.scriptURL=url},addEventListener(type,f){this.message=f}};
  const context=vm.createContext({URL,URLSearchParams,File,Blob,console,crypto,performance,Uint8Array,ArrayBuffer,window:{addEventListener(){}},location:{hash:'',href:'https://example.org/Kinora/'},
@@ -26,8 +26,30 @@ async function run(){
    h.context.channel=fromHost;h.run('accept(channel)');g.context.channel=fromGuest;g.run('upstream=channel');
    return events;
  }
+ h.run('v.videoWidth=1920;v.videoHeight=1080;v.onloadedmetadata()');
  const ev=channel();await ev.data({op:'hello',name:'Guest',token:'secret'});
  assert.equal(h.run('guests.size'),1);assert.equal(g.run('current.name'),'a.mp4');assert.equal(g.elements.play.hidden,true);assert.equal(g.elements.progress.disabled,true);
+ g.run('v.videoWidth=854;v.videoHeight=480;v.onloadedmetadata()');
+ assert.equal(g.elements.quality.dataset.mismatch,'true');
+ assert.equal(g.elements.quality.textContent,'Hôte 1920 × 1080  ·  Toi 854 × 480');
+ g.run('v.videoWidth=1920;v.videoHeight=1080;v.emit_resize()');
+ assert.equal(g.elements.quality.dataset.mismatch,'false');
+ assert.equal(g.elements.quality.textContent,'Hôte 1920 × 1080  ·  Toi 1920 × 1080');
+ h.run('v.videoWidth=848;v.videoHeight=480;v.emit_resize()');
+ await new Promise(r=>setImmediate(r));
+ assert.equal(g.elements.quality.dataset.mismatch,'true');
+ g.run('v.videoWidth=848;v.videoHeight=480;v.emit_loadeddata()');
+ assert.equal(g.elements.quality.textContent,'Hôte 848 × 480  ·  Toi 848 × 480');
+ g.run('v.readyState=2;v.emit_loadeddata()');await new Promise(r=>setImmediate(r));
+ assert.equal(h.run('playerSummary(channel)'),'Image chargée · 848 × 480');
+ g.run('v.emit_playing()');await new Promise(r=>setImmediate(r));
+ assert.equal(h.run('playerSummary(channel)'),'Lecture en cours · 848 × 480');
+ await ev.data({op:'player',key:'expired',result:'error'});
+ assert.equal(h.run('playerSummary(channel)'),'Lecture en cours · 848 × 480');
+ g.run('v.error={code:4};v.onerror();v.error=null');await new Promise(r=>setImmediate(r));
+ assert.equal(h.run('playerSummary(channel)'),'Format non lu');
+ console.log('PASS per-viewer frame, playing and unsupported format reports');
+ console.log('PASS late join, host resize, guest resize and resolution mismatch');
  assert.equal(g.run('v.currentTime'),17);assert.equal(g.run('v.paused'),true);
  await ev.data({op:'state',paused:false,at:70});assert.equal(h.run('v.paused'),true);assert.equal(h.run('v.currentTime'),17);
  h.run('v.play();v.currentTime=44;broadcast(state())');await new Promise(r=>setImmediate(r));
@@ -52,6 +74,9 @@ async function run(){
  h.run('addFiles([new File([file],"film.MKV",{type:"application/octet-stream"}),new File([],"empty.mkv"),new File([file],"wrong.mkv.txt")])');
  assert.equal(h.run('queue.length'),3);
  h.run('v.onended()');await new Promise(r=>setImmediate(r));assert.equal(g.run('current.name'),'b.webm');
+ assert.equal(g.elements.quality.hidden,true);
+ assert.equal(h.elements.quality.hidden,true);
+ assert.equal(h.run('playerSummary(channel)'),'En attente de l’image');
  assert.equal((await request('','HEAD')).headers.get('content-type'),'video/webm');
  h.run('v.onended()');await new Promise(r=>setImmediate(r));
  assert.equal(g.run('current.type'),'mkv');

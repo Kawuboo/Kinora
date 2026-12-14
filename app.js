@@ -49,6 +49,7 @@ function translate(){
  label('lang',t('Switch to English','Passer en français'));label('help',t('Comment ça marche ?','How it works'));label('close',t('Fermer','Close'));label('subs',t('Sous-titres locaux (.srt, .vtt)','Local subtitles (.srt, .vtt)'));label('full',t('Plein écran','Fullscreen'));
  $('role').textContent=host?t('Hôte','Host'):t('Spectateur','Viewer');
  if(active&&host){renderQueue();roster();hostStatus()}
+ if(active)renderResolution()
  controls()
 }
 function showRoom(isHost){
@@ -92,7 +93,9 @@ function loadFile(i,autostart){
  renderQueue();setVideo(src);hostStatus();broadcast(state(true));if(autostart)start()
 }
 function setVideo(url){
- clearSubs();$('title').textContent=current.name;$('quality').textContent='';$('unlock').hidden=true;
+ measured=null;desired=null;lastReport='';renderResolution();
+ if(host)roster();
+ clearSubs();$('title').textContent=current.name;$('unlock').hidden=true;
  v.src=url;v.load()
 }
 function controls(){
@@ -102,15 +105,81 @@ function controls(){
 const clock=s=>new Date((Number.isFinite(s)?s:0)*1000).toISOString().slice(s>=3600?11:14,19);
 v.ontimeupdate=()=>{$('time').textContent=clock(v.currentTime);$('progress').value=v.currentTime};
 v.ondurationchange=()=>{$('duration').textContent=clock(v.duration);$('progress').max=Number.isFinite(v.duration)?v.duration:1};
-v.onloadedmetadata=()=>{$('quality').textContent=v.videoHeight?v.videoHeight+'p':'';if(!host)sync(true)};
+// Compare the two media elements, never the CSS size of the player.
+let measured=null,lastReport='';
+function reportPlayer(result){
+ if(host||!active||!current||!upstream?.open)return;
+ const tag=current.key+result+dimensions(measured);
+ if(tag===lastReport)return;
+ lastReport=tag;send(upstream,{op:'player',key:current.key,result,resolution:measured})
+}
+function playerSummary(c){
+ const report=c.kinoraReport;
+ if(!report||report.key!==current?.key)return t('En attente de l’image','Waiting for video');
+ const size=validSize(report.resolution)?' · '+dimensions(report.resolution):'';
+ switch(report.result){
+   case 'ready':return t('Image chargée','Video frame loaded')+size;
+   case 'playing':return t('Lecture en cours','Playing')+size;
+   case 'paused':return t('En pause','Paused')+size;
+   case 'blocked':return t('Lecture à activer','Waiting for playback permission');
+   case 'unsupported':return t('Format non lu','Cannot decode video');
+   case 'noimage':return t('Aucune image détectée','No video detected');
+   default:return t('Erreur de lecture','Playback error')
+ }
+}
+function reportFrame(){
+ if(v.readyState>=2&&!v.error)reportPlayer(measured?'ready':'noimage')
+}
+function validSize(size){
+ return !!size && [size.w,size.h].every(n=>Number.isSafeInteger(n)&&n>0&&n<=65535);
+}
+function hostSize(){
+ if(host)return measured;
+ if(desired?.key===current?.key&&validSize(desired?.resolution))return desired.resolution;
+ return null
+}
+function dimensions(size){return size?size.w+' × '+size.h:'…'}
+function renderResolution(){
+ const button=$('quality'),source=hostSize();
+ const mismatch=!!(source&&measured&&(source.w!==measured.w||source.h!==measured.h));
+ const caption=t('Hôte ','Host ')+dimensions(source)+(host?'':'  ·  '+t('Toi ','You ')+dimensions(measured));
+ button.hidden=!measured&&!source;
+ if(button.textContent!==caption)button.textContent=caption;
+ button.dataset.mismatch=String(mismatch);
+ label('quality',caption+' — '+t('Détails de la vidéo','Video details'))
+}
+function measureVideo(){
+ if(!current||!v.readyState)return;
+ const size={w:v.videoWidth,h:v.videoHeight};
+ if(!validSize(size)||(size.w===measured?.w&&size.h===measured?.h))return;
+ measured=size;renderResolution();
+ if(host)broadcast(state());else reportFrame()
+}
+v.onloadedmetadata=()=>{measureVideo();if(!host)sync(true)};
+v.addEventListener('loadeddata',()=>{measureVideo();reportFrame()});
+v.addEventListener('playing',()=>reportPlayer(measured?'playing':'noimage'));
+v.addEventListener('pause',()=>{if(measured&&!v.error)reportPlayer('paused')});
+v.addEventListener('resize',measureVideo);
+$('quality').onclick=()=>{
+ const source=hostSize();
+ const lines=[t('Lecteur de l’hôte  ','Host player  ')+dimensions(source)];
+ if(!host)lines.push(t('Ton lecteur  ','Your player  ')+dimensions(measured));
+ if(current?.size)lines.push(t('Fichier  ','File  ')+(current.size/1000000).toLocaleString(english?'en':'fr',{maximumFractionDigits:1})+t(' Mo',' MB'));
+ let note=t('Kinora transmet le fichier original. Le plein écran change la taille d’affichage, pas la résolution de la vidéo.','Kinora sends the original file. Fullscreen changes the display size, not the video resolution.');
+ if(!source&&!host)note=t('Si la résolution de l’hôte ne s’affiche pas, demande-lui de recharger Kinora et de recréer la séance.','If the host resolution stays unknown, ask the host to reload Kinora and start a new screening.');
+ else if($('quality').dataset.mismatch==='true')note=t('Les lecteurs indiquent deux résolutions différentes. Rejoins à nouveau la séance dans un navigateur à jour et compare ces valeurs.','The players report different resolutions. Rejoin in an up-to-date browser and compare again.');
+ else if(source&&source.h<720)note=t('Le lecteur de l’hôte indique moins de 720 pixels de hauteur. Pour une séance en Full HD, vérifiez les dimensions du fichier chez l’hôte et choisissez la version 1920 × 1080.','The host player reports fewer than 720 pixels in height. For Full HD, check the host file dimensions and select the 1920 × 1080 copy.');
+ promptBox(t('Résolution vidéo','Video resolution'),lines.join('\n')+'\n\n'+note)
+};
 function playbackError(){
+ reportPlayer([3,4].includes(v.error?.code)?'unsupported':'error');
  if(current?.type==='mkv'&&[3,4].includes(v.error?.code)){
    status(t('Ce MKV ne se lit pas ici. Essaie Chrome ou Edge à jour, ou une version MP4 (H.264 et AAC).','Cannot play this MKV here. Try an updated Chrome or Edge, or an MP4 version (H.264 and AAC).'));
  }else status(t('Lecture impossible. Essaie un MP4 H.264/AAC ou vérifie la connexion.','Playback failed. Try MP4 H.264/AAC or check your connection.'));
 }
 v.onerror=playbackError;
 async function start(){
- try{await v.play();$('unlock').hidden=true}catch(e){if(e.name==='NotAllowedError')$('unlock').hidden=false}
+ try{await v.play();$('unlock').hidden=true}catch(e){if(e.name==='NotAllowedError'){$('unlock').hidden=false;reportPlayer('blocked')}}
 }
 $('unlock').onclick=()=>{if(!host&&desired?.paused)return;start()};
 $('play').onclick=v.onclick=()=>{if(host)v.paused?start():v.pause()};
@@ -133,7 +202,7 @@ $('captions').onchange=async e=>{
 // The host is the sole source of playback state. Guests can request ranges of the current file only.
 function send(c,m){if(c?.open)try{c.send(m)}catch{c.close()}}
 function broadcast(m){for(const c of guests.keys())send(c,m)}
-function state(fresh=false){return {op:'state',file:fresh?current:null,key:current.key,at:v.currentTime||0,paused:v.paused||v.ended}}
+function state(fresh=false){return {op:'state',file:fresh?current:null,resolution:measured,key:current.key,at:v.currentTime||0,paused:v.paused||v.ended}}
 for(const event of ['play','pause','seeked','playing'])v.addEventListener(event,()=>{
  controls();if(host&&current)broadcast(state())
 });
@@ -157,7 +226,7 @@ function hostStatus(){
 function roster(){
  $('count').textContent=t('Spectateurs','Viewers')+' · '+guests.size;
  $('lock').textContent=locked?t('Déverrouiller','Unlock'):t('Verrouiller','Lock');
- $('people').replaceChildren(...[...guests].map(([c,name])=>row(name,t('Exclure','Remove'),()=>{c.removed=true;guests.delete(c);send(c,{op:'end'});setTimeout(()=>c.close(),250);roster()})))
+ $('people').replaceChildren(...[...guests].map(([c,name])=>row(name+'\n'+playerSummary(c),t('Exclure','Remove'),()=>{c.removed=true;guests.delete(c);send(c,{op:'end'});setTimeout(()=>c.close(),250);roster()})))
 }
 $('lock').onclick=()=>{locked=!locked;roster()};
 $('invite').onclick=()=>{
@@ -216,7 +285,13 @@ function accept(c){
  c.on('data',async m=>{
    if(!guests.has(c)){
      if(c.removed||m?.op!=='hello'||m.token!==token||locked){send(c,{op:'end'});setTimeout(()=>c.close(),200);return}
-     clearTimeout(timeout);guests.set(c,String(m.name||'Ami').slice(0,24));roster();send(c,state(true));return
+     clearTimeout(timeout);guests.set(c,String(m.name||'Ami').replace(/\s+/g,' ').slice(0,24));roster();send(c,state(true));return
+   }
+   // A viewer report is display-only and must refer to this file.
+   if(m?.op==='player'){
+     if(m.key!==current.key||!['ready','playing','paused','blocked','unsupported','noimage','error'].includes(m.result))return;
+     c.kinoraReport={key:m.key,result:m.result,resolution:validSize(m.resolution)?{w:m.resolution.w,h:m.resolution.h}:null};
+     roster();return
    }
    if(m?.op!=='read'||m.key!==current.key||busy>=8)return;
    const {id,start,end}=m;
@@ -270,7 +345,7 @@ function receive(m){
      setVideo('./kinora-media?'+new URLSearchParams({key:current.key,size:current.size,type:current.type}));
    }
    if(m.key!==current?.key||!Number.isFinite(m.at))return;
-   desired={...m,received:performance.now()};sync();
+   desired={...m,received:performance.now()};renderResolution();sync();
    if(!v.error)status(m.paused?t('En pause · Commandes réservées à l’hôte','Paused · Host controls playback'):t('Lecture synchronisée','Synced playback'));
  }else{
    const p=pending.get(m.id);if(!p)return;

@@ -9,6 +9,12 @@ Site de test pour regarder une vidéo entre amis. Ouvrir [Kinora](https://kawubo
 3. Depuis un autre navigateur, ouvrir cette invitation, saisir un pseudo et rejoindre la séance. Si le navigateur bloque la lecture automatique, cliquer sur **Activer la lecture**.
 4. Vérifier le son, la pause, le déplacement dans la vidéo, le passage à la vidéo suivante et le verrouillage du salon. Seul l’hôte décide de la position commune. Chaque spectateur peut régler son volume et charger localement un fichier SRT ou VTT.
 
+## Vérifier la résolution
+
+Sous le lecteur, **Hôte** affiche les dimensions détectées par le navigateur de la personne qui partage le fichier. **Toi** indique celles du lecteur du spectateur. Les valeurs se mettent à jour au chargement et en cas de changement de dimensions. Cliquer dessus pour voir le détail. Si les deux indiquent une hauteur de 480 pixels, vérifier la copie exacte ouverte par l’hôte. Le transfert envoie les octets du fichier sans réencodage.
+
+L’hôte peut aussi consulter l’état de chaque lecteur dans la liste des spectateurs. « Image chargée » confirme qu’une première image est disponible dans le navigateur. Cela ne garantit pas la compatibilité du son ou des sous-titres. Une alerte de format concerne le fichier en cours.
+
 ## Fichiers MKV
 
 Kinora envoie les octets originaux, sans conversion. La lecture dépend des pistes vidéo et audio prises en charge chez chaque participant. Si le fichier reste noir ou muet, essayer une version récente de Chrome ou Edge, puis une copie MP4 H.264/AAC si besoin. Kinora ne propose pas de sélecteur de pistes intégrées. Pour les sous-titres externes, charger un SRT ou un VTT dans chaque lecteur.
