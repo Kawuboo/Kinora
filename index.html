@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#09090e">
+<meta name="referrer" content="no-referrer">
+<title>Kinora</title>
+<link rel="icon" href="mark.svg">
+<link rel="stylesheet" href="style.css">
+<script src="night.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<canvas id="night" aria-hidden="true"></canvas>
+<header><a class="brand" href="./" aria-label="Kinora"><img src="mark.svg" alt="">Kinora</a>
+<nav><button id="help" class="bare"><i data-icon="help"></i><span data-t="help">Comment ça marche ?</span></button><button id="lang" class="bare"><i data-icon="globe"></i><span>FR</span></button></nav></header>
+<main>
+<section id="home">
+<h1 data-t="create">Créer une séance</h1>
+<div id="drop">
+<button class="primary" id="choose"><i data-icon="file"></i><span data-t="choose">Choisir une vidéo</span></button>
+<p data-t="drop">ou glisse tes fichiers ici</p>
+<small>MP4 · WebM</small>
+</div>
+<button class="bare join" id="join"><i data-icon="link"></i><span data-t="join">Rejoindre une séance</span></button>
+</section>
+<section id="room" hidden>
+<div class="topline"><div class="title"><small id="role"></small><h2 id="title"></h2></div><div class="actions"><button class="primary" id="invite"><i data-icon="link"></i><span data-t="invite">Inviter</span></button><button id="leave" class="soft"><i data-icon="exit"></i><span data-t="leave">Quitter</span></button></div></div>
+<div id="player">
+<video id="video" playsinline preload="auto" disablepictureinpicture></video>
+<button class="primary" hidden id="unlock" data-t="resume">Activer la lecture</button>
+<div id="controls">
+<button id="play"><i data-icon="play"></i></button><span id="time">0:00</span>
+<input type="range" aria-label="Position" id="progress" min="0" step=".1" max="1" value="0">
+<span id="duration">0:00</span><button id="sound"><i data-icon="sound"></i></button>
+<input type="range" aria-label="Volume" id="volume" min="0" max="1" step=".01" value="1">
+<button id="subs"><i data-icon="subs"></i></button><button id="full"><i data-icon="full"></i></button>
+</div></div>
+<div class="info"><span aria-live="polite" id="status"></span><span id="quality"></span></div>
+<div id="hostTools"><div class="topline"><h3 data-t="queue">File de lecture</h3><button id="add" class="bare"><i data-icon="plus"></i><span data-t="add">Ajouter</span></button></div><div id="list"></div>
+<div class="topline"><h3 id="count"></h3><button class="bare" id="lock"></button></div><div id="people"></div></div>
+</section>
+</main>
+<footer><span><i data-icon="shield"></i><span data-t="private">Connexion pair à pair</span></span><span data-t="beta">Version de test</span></footer>
+<input hidden multiple id="files" type="file" accept=".mp4,.webm,video/mp4,video/webm">
+<input hidden id="captions" type="file" accept=".vtt,.srt">
+<dialog id="modal"><form id="form"><div class="topline"><h2 id="heading"></h2><button id="close" type="button"><i data-icon="x"></i></button></div>
+<div id="description"></div><input id="field" class="field" hidden><input id="nick" class="field" hidden maxlength="24" autocomplete="nickname"><button class="primary" id="confirm" type="submit">OK</button></form></dialog>
+<div hidden role="status" id="toast"></div>
+</body></html>

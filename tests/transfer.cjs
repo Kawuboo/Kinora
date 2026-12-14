@@ -1,0 +1,60 @@
+// Integration test with two isolated app instances, a simulated PeerJS channel,
+// real binary Blob slices, service-worker range logic and Web Streams.
+const {readFileSync}=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const code=readFileSync('app.js','utf8'),swCode=readFileSync('sw.js','utf8');
+const make=()=>({dataset:{},hidden:false,lastElementChild:{},classList:{add(){}},style:{},children:[],paused:true,volume:1,
+ duration:180,readyState:1,currentTime:0,load(){this.currentTime=0;this.paused=true},pause(){this.paused=true},play(){this.paused=false;return Promise.resolve()},
+ replaceChildren(...a){this.children=a},append(){},setAttribute(){},addEventListener(){},showModal(){},close(){}});
+function page(){
+ const elements={},sw={controller:{},ready:Promise.resolve(),async register(){},addEventListener(type,f){this.message=f}};
+ const context=vm.createContext({URL,URLSearchParams,File,Blob,console,crypto,performance,Uint8Array,ArrayBuffer,window:{addEventListener(){}},location:{hash:''},
+   setTimeout,clearTimeout,setInterval(){},navigator:{serviceWorker:sw},localStorage:{getItem(){}},
+   document:{documentElement:{},body:make(),querySelectorAll:()=>[],createElement:make,getElementById:id=>elements[id]??=make()}});
+ vm.runInContext(code,context);
+ return {run:s=>vm.runInContext(s,context),elements,sw,context}
+}
+async function run(){
+ const h=page(),g=page();
+ const data=Buffer.alloc(5579123);for(let i=0;i<data.length;i++)data[i]=(i*31+i%113)%256;
+ h.context.file=new File([data],'a.mp4');
+ h.run('showRoom(true);queue=[file,new File([file],"b.webm")];loadFile(0,false);token="secret";v.currentTime=17');
+ g.run('showRoom(false)');await g.run('prepareViewer()');
+ function channel(){
+   let events={};
+   const fromHost={open:true,on:(key,fn)=>events[key]=fn,send:m=>queueMicrotask(()=>{g.context.msg=structuredClone(m);g.run('receive(msg)')}),close(){this.open=false;events.close?.()}};
+   const fromGuest={open:true,send:m=>queueMicrotask(()=>events.data(structuredClone(m)))};
+   h.context.channel=fromHost;h.run('accept(channel)');g.context.channel=fromGuest;g.run('upstream=channel');
+   return events;
+ }
+ const ev=channel();await ev.data({op:'hello',name:'Guest',token:'secret'});
+ assert.equal(h.run('guests.size'),1);assert.equal(g.run('current.name'),'a.mp4');assert.equal(g.elements.play.hidden,true);assert.equal(g.elements.progress.disabled,true);
+ assert.equal(g.run('v.currentTime'),17);assert.equal(g.run('v.paused'),true);
+ await ev.data({op:'state',paused:false,at:70});assert.equal(h.run('v.paused'),true);assert.equal(h.run('v.currentTime'),17);
+ h.run('v.play();v.currentTime=44;broadcast(state())');await new Promise(r=>setImmediate(r));
+ assert.equal(g.run('v.paused'),false);assert.ok(Math.abs(g.run('v.currentTime')-44)<.2);
+ console.log('PASS guest controls disabled, forged seek ignored, host play and seek applied');
+ const sandbox=vm.createContext({self:{addEventListener(){},clients:{get:async()=>({postMessage:(data,ports)=>g.sw.message({data,ports})})}},ReadableStream,Response,MessageChannel,setTimeout,clearTimeout,ArrayBuffer,Uint8Array});
+ vm.runInContext(swCode,sandbox);
+ async function request(range,method='GET'){
+   sandbox.url=new URL(g.run('v.src'),'https://example.org/Kinora/');
+   sandbox.event={clientId:'tab',request:new Request(sandbox.url,{method,headers:range?{Range:range}:{}})};
+   return vm.runInContext('serve(event,url)',sandbox)
+ }
+ for(const [range,start,end] of [['bytes=0-1',0,2],['bytes=32880-1789193',32880,1789194],['bytes=-777',data.length-777,data.length],['bytes=5000000-',5000000,data.length],['',0,data.length]]){
+    const result=await request(range);assert.equal(result.status,range?206:200);
+    const got=Buffer.from(await result.arrayBuffer());
+    assert.equal(got.equals(data.subarray(start,end)),true);
+    console.log('PASS '+(range||'whole file')+' '+got.length+' bytes identical')
+ }
+ assert.equal((await request('bytes=999999999-')).status,416);
+ assert.equal((await request('','HEAD')).headers.get('content-length'),String(data.length));
+ h.run('v.onended()');await new Promise(r=>setImmediate(r));assert.equal(g.run('current.name'),'b.webm');
+ assert.equal(g.run('pending.size'),0);
+ h.run('locked=true');
+ let rejected=false;
+ h.context.blocked={on(k,f){this[k]=f},open:true,send(m){rejected=m.op==='end'},close(){this.close?.()}};
+ h.run('accept(blocked);blocked.data({op:"hello",token:"secret"})');
+ assert.ok(rejected);assert.equal(h.run('guests.size'),1);
+ console.log('PASS invalid range, HEAD, playlist transition, room lock, cleanup')
+}
+run().then(()=>process.exit(0)).catch(e=>{console.error(e);process.exit(1)})
