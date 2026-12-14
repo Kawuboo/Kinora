@@ -39,8 +39,8 @@ function promptBox(title,body,action,fn,field,name=false){
 }
 $('close').onclick=()=>modal.close();
 $('help').onclick=()=>promptBox(t('Comment ça marche ?','How it works'),t(
-'1. Choisis un MP4 (H.264 / AAC) ou un WebM compatible avec vos navigateurs.\n\n2. Clique sur Inviter et partage le lien en privé sur Discord. Garde cet onglet ouvert.\n\n3. Lance la lecture quand tes amis sont prêts. Seul l’hôte pilote la séance. Volume et sous-titres restent individuels.\n\nEn P2P, tes invités peuvent voir ton adresse IP et conserver la vidéo. Partage uniquement des contenus autorisés avec des personnes de confiance. Certains réseaux bloquent la connexion directe.',
-'1. Choose an MP4 (H.264 / AAC) or WebM supported by everyone’s browser.\n\n2. Click Invite and share the link privately on Discord. Keep this tab open.\n\n3. Press play when everyone is ready. Only the host controls playback. Volume and subtitles are individual.\n\nPeers can see your IP address and keep the video. Only share authorized content with trusted friends. Some networks block direct connections.'));
+'1. Choisis un MP4, un MKV ou un WebM. Pour un MKV, chaque navigateur doit savoir lire ses pistes vidéo et audio.\n\n2. Clique sur Inviter et partage le lien en privé sur Discord. Garde cet onglet ouvert.\n\n3. Lance la lecture quand tes amis sont prêts. Seul l’hôte pilote la séance. Volume et sous-titres restent individuels.\n\nEn P2P, tes invités peuvent voir ton adresse IP et conserver la vidéo. Partage uniquement des contenus autorisés avec des personnes de confiance. Certains réseaux bloquent la connexion directe.',
+'1. Choose an MP4, MKV or WebM. For MKV, each browser must support the video and audio tracks.\n\n2. Click Invite and share the link privately on Discord. Keep this tab open.\n\n3. Press play when everyone is ready. Only the host controls playback. Volume and subtitles are individual.\n\nPeers can see your IP address and keep the video. Only share authorized content with trusted friends. Some networks block direct connections.'));
 $('lang').onclick=()=>{english=!english;localStorage.setItem('kinora-language',english?'en':'fr');translate()};
 function translate(){
  document.documentElement.lang=english?'en':'fr';
@@ -66,8 +66,8 @@ document.ondragover=e=>{e.preventDefault();$('drop').classList.add('over')};
 document.ondragleave=()=>$('drop').classList.remove('over');
 document.ondrop=e=>{e.preventDefault();$('drop').classList.remove('over');if(!active||host)addFiles([...e.dataTransfer.files])};
 function addFiles(files){
- const usable=files.filter(f=>f.size&&/\.(mp4|webm)$/i.test(f.name));
- if(usable.length!==files.length)toast(t('Sélectionne des fichiers MP4 ou WebM non vides.','Select non-empty MP4 or WebM files.'));
+ const usable=files.filter(f=>f.size&&/\.(mp4|mkv|webm)$/i.test(f.name));
+ if(usable.length!==files.length)toast(t('Sélectionne des fichiers MP4, MKV ou WebM non vides.','Select non-empty MP4, MKV or WebM files.'));
  if(!usable.length)return;
  queue.push(...usable);
  if(!active){
@@ -83,8 +83,13 @@ function row(title,action,fn,selected=false){
 }
 function renderQueue(){$('list').replaceChildren(...queue.map((f,i)=>row(f.name,null,()=>loadFile(i,true),i===index)))}
 function loadFile(i,autostart){
- index=i;const file=queue[i];current={key:uid(),name:file.name,size:file.size,type:/\.webm$/i.test(file.name)?'webm':'mp4'};
- if(src)URL.revokeObjectURL(src);src=URL.createObjectURL(file);renderQueue();setVideo(src);broadcast(state(true));if(autostart)start()
+ index=i;const file=queue[i];current={key:uid(),name:file.name,size:file.size,type:file.name.split('.').pop().toLowerCase()};
+ if(src)URL.revokeObjectURL(src);
+ // Some operating systems expose MKV files as application/octet-stream.
+ // A typed Blob view keeps the original bytes and avoids loading the entire file.
+ const source=current.type==='mkv'?file.slice(0,file.size,'video/x-matroska'):file;
+ src=URL.createObjectURL(source);
+ renderQueue();setVideo(src);hostStatus();broadcast(state(true));if(autostart)start()
 }
 function setVideo(url){
  clearSubs();$('title').textContent=current.name;$('quality').textContent='';$('unlock').hidden=true;
@@ -98,7 +103,12 @@ const clock=s=>new Date((Number.isFinite(s)?s:0)*1000).toISOString().slice(s>=36
 v.ontimeupdate=()=>{$('time').textContent=clock(v.currentTime);$('progress').value=v.currentTime};
 v.ondurationchange=()=>{$('duration').textContent=clock(v.duration);$('progress').max=Number.isFinite(v.duration)?v.duration:1};
 v.onloadedmetadata=()=>{$('quality').textContent=v.videoHeight?v.videoHeight+'p':'';if(!host)sync(true)};
-v.onerror=()=>status(t('Lecture impossible. Essaie un MP4 H.264/AAC ou vérifie la connexion.','Playback failed. Try MP4 H.264/AAC or check your connection.'));
+function playbackError(){
+ if(current?.type==='mkv'&&[3,4].includes(v.error?.code)){
+   status(t('Ce MKV ne se lit pas ici. Essaie Chrome ou Edge à jour, ou une version MP4 (H.264 et AAC).','Cannot play this MKV here. Try an updated Chrome or Edge, or an MP4 version (H.264 and AAC).'));
+ }else status(t('Lecture impossible. Essaie un MP4 H.264/AAC ou vérifie la connexion.','Playback failed. Try MP4 H.264/AAC or check your connection.'));
+}
+v.onerror=playbackError;
 async function start(){
  try{await v.play();$('unlock').hidden=true}catch(e){if(e.name==='NotAllowedError')$('unlock').hidden=false}
 }
@@ -138,6 +148,7 @@ function sync(force=false){
 }
 function hostStatus(){
  if(!host)return;
+ if(v.error){playbackError();return}
  if(localFile){$('invite').hidden=true;status(t('Aperçu local · Les invitations nécessitent le site en ligne.','Local preview · Invitations require the hosted site.'));return}
  status(net==='ready'?t('Séance prête · Partage le lien avec tes amis.','Ready · Share the link with friends.'):net==='waiting'?t('Préparation du lien…','Preparing your link…'):t('Lecture locale · Service de connexion indisponible.','Local playback · Connection service unavailable.'));
  $('invite').disabled=net==='waiting';
@@ -224,11 +235,19 @@ function accept(c){
 }
 async function prepareViewer(){
  if(!navigator.serviceWorker)throw Error();
- await navigator.serviceWorker.register('./sw.js',{scope:'./'});
- await navigator.serviceWorker.ready;
- if(!navigator.serviceWorker.controller)await new Promise((res,rej)=>{
- const timer=setTimeout(rej,7000);
- navigator.serviceWorker.addEventListener('controllerchange',()=>{clearTimeout(timer);res()},{once:true})
+ const workerURL=new URL('./sw.js?v=2',location.href).href;
+ const sw=navigator.serviceWorker;
+ await sw.register(workerURL,{scope:'./',updateViaCache:'none'});
+ // An older controller may still be active on the first visit after an update.
+ if(sw.controller?.scriptURL!==workerURL)await new Promise((resolve,reject)=>{
+   const timeout=setTimeout(()=>finish(false),12000);
+   function changed(){if(sw.controller?.scriptURL===workerURL)finish(true)}
+   function finish(ok){
+     clearTimeout(timeout);sw.removeEventListener('controllerchange',changed);
+     if(ok)resolve();else reject(Error('Service worker unavailable'))
+   }
+   sw.addEventListener('controllerchange',changed);
+   changed()
  });
  navigator.serviceWorker.addEventListener('message',event=>{
    const {key,start,end}=event.data,port=event.ports[0];

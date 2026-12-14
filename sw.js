@@ -17,7 +17,9 @@ async function serve(event,url){
    if(m[1]&&m[2])last=Math.min(last,Number(m[2]));
  }
  if((range&&!m)||first>last)return new Response(null,{status:416,headers:{'Content-Range':'bytes */'+size}});
- const headers={'Content-Type':url.searchParams.get('type')==='webm'?'video/webm':'video/mp4','Content-Length':String(last-first+1),'Accept-Ranges':'bytes','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
+ const type=url.searchParams.get('type');
+ const mime=type==='mkv'?'video/x-matroska':type==='webm'?'video/webm':'video/mp4';
+ const headers={'Content-Type':mime,'Content-Length':String(last-first+1),'Accept-Ranges':'bytes','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
  if(m)headers['Content-Range']='bytes '+first+'-'+last+'/'+size;
  let pos=first,stop;
  const stream=new ReadableStream({

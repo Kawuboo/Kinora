@@ -6,8 +6,8 @@ const make=()=>({dataset:{},hidden:false,lastElementChild:{},classList:{add(){}}
  duration:180,readyState:1,currentTime:0,load(){this.currentTime=0;this.paused=true},pause(){this.paused=true},play(){this.paused=false;return Promise.resolve()},
  replaceChildren(...a){this.children=a},append(){},setAttribute(){},addEventListener(){},showModal(){},close(){}});
 function page(){
- const elements={},sw={controller:{},ready:Promise.resolve(),async register(){},addEventListener(type,f){this.message=f}};
- const context=vm.createContext({URL,URLSearchParams,File,Blob,console,crypto,performance,Uint8Array,ArrayBuffer,window:{addEventListener(){}},location:{hash:''},
+ const elements={},sw={controller:{},async register(url){this.controller.scriptURL=url},addEventListener(type,f){this.message=f}};
+ const context=vm.createContext({URL,URLSearchParams,File,Blob,console,crypto,performance,Uint8Array,ArrayBuffer,window:{addEventListener(){}},location:{hash:'',href:'https://example.org/Kinora/'},
    setTimeout,clearTimeout,setInterval(){},navigator:{serviceWorker:sw},localStorage:{getItem(){}},
    document:{documentElement:{},body:make(),querySelectorAll:()=>[],createElement:make,getElementById:id=>elements[id]??=make()}});
  vm.runInContext(code,context);
@@ -48,8 +48,23 @@ async function run(){
  }
  assert.equal((await request('bytes=999999999-')).status,416);
  assert.equal((await request('','HEAD')).headers.get('content-length'),String(data.length));
+ assert.equal((await request('','HEAD')).headers.get('content-type'),'video/mp4');
+ h.run('addFiles([new File([file],"film.MKV",{type:"application/octet-stream"}),new File([],"empty.mkv"),new File([file],"wrong.mkv.txt")])');
+ assert.equal(h.run('queue.length'),3);
  h.run('v.onended()');await new Promise(r=>setImmediate(r));assert.equal(g.run('current.name'),'b.webm');
+ assert.equal((await request('','HEAD')).headers.get('content-type'),'video/webm');
+ h.run('v.onended()');await new Promise(r=>setImmediate(r));
+ assert.equal(g.run('current.type'),'mkv');
+ const local=await fetch(h.run('v.src'));
+ assert.equal(local.headers.get('content-type'),'video/x-matroska');
+ assert.ok(Buffer.from(await local.arrayBuffer()).equals(data));
+ const mkv=await request('bytes=100-2100175');
+ assert.equal(mkv.status,206);
+ assert.equal(mkv.headers.get('content-type'),'video/x-matroska');
+ assert.equal(mkv.headers.get('content-range'),'bytes 100-2100175/'+data.length);
+ assert.ok(Buffer.from(await mkv.arrayBuffer()).equals(data.subarray(100,2100176)));
  assert.equal(g.run('pending.size'),0);
+ console.log('PASS MP4, WebM and MKV MIME, mixed playlist, MKV range and original bytes');
  h.run('locked=true');
  let rejected=false;
  h.context.blocked={on(k,f){this[k]=f},open:true,send(m){rejected=m.op==='end'},close(){this.close?.()}};
