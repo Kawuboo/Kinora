@@ -1,58 +1,61 @@
-// The horizon and eclipse follow the available space above the room controls.
-(()=>{
-const canvas=document.querySelector('#night'), ctx=canvas.getContext('2d'), pi=Math.PI;
-function draw(){
- if(document.body.classList.contains('watching'))return;
- const w=canvas.clientWidth,h=canvas.clientHeight,d=Math.min(2,devicePixelRatio,2250/w);
- canvas.width=Math.round(w*d);canvas.height=Math.round(h*d);ctx.scale(d,d);
- let seed=822;
- const rnd=()=> (seed=seed*16807%2147483647)/2147483647;
- const gradient=(g,stops)=>{stops.forEach(([x,c])=>g.addColorStop(x,c));return g};
- const sky=gradient(ctx.createLinearGradient(0,0,0,h),[[0,'#070710'],[.26,'#111126'],[.5,'#292342'],[.68,'#756796'],[.728,'#b29bc8'],[.733,'#4f456e'],[.92,'#10101d'],[1,'#09090e']]);
- ctx.fillStyle=sky;ctx.fillRect(0,0,w,h);
- const cx=w/2,top=document.querySelector('h1').getBoundingClientRect().top+scrollY;
- const r=Math.max(38,Math.min(h*.081,w*.135,(top-95)/2.8)),cy=top-r-42;
- function glow(x,y,a,b,ramp){
- ctx.save();ctx.translate(x,y);ctx.scale(a,b);ctx.fillStyle=gradient(ctx.createRadialGradient(0,0,0,0,0,1),ramp);ctx.fillRect(-1,-1,2,2);ctx.restore()}
- glow(cx,cy,6*r,5*r,[[0,'#9b68fd77'],[.55,'#9865ed19'],[1,'#6041f000']]);
- for(let i=0;i<w*h/540;i++){
- const x=rnd()*w,y=rnd()*h*.69,s=.2+Math.pow(rnd(),5)*1.1;
- ctx.fillStyle='rgba(235,227,255,'+(.16+rnd()*.68)+')';ctx.beginPath();ctx.arc(x,y,s,0,2*pi);ctx.fill();
- if(s>1.21)glow(x,y,6,6,[[0,'#ccacff99'],[1,'#ac8bff00']]);
+'use strict';
+// Minuit — dessin fixe de la vague au chargement et au redimensionnement.
+(() => {
+function drawArt(){
+ const canvas=$('scene'), W=canvas.parentElement.clientWidth,H=document.querySelector('.back').offsetHeight;
+ const mobile=W<=720,ratio=Math.min(2,devicePixelRatio || 1,2400/W,2300/H)
+ if(document.body.classList.contains('watching'))return
+ canvas.width=W*ratio;canvas.height=H*ratio;
+ const g=canvas.getContext('2d',{willReadFrequently:true});if(!g)return;g.scale(ratio,ratio)
+ let seed=19208
+ const rnd=()=>((seed=(1664525*seed+1013904223)>>>0)/4294967296)
+ function paper(amount){
+ const im=g.getImageData(0,0,canvas.width,canvas.height),p=im.data
+ for(let i=0;i<p.length;i+=4){
+  let n=(rnd()+rnd()-1)*amount;
+  n*=Math.min(1,.24+p[i]*.01)
+  p[i]+=n;p[i+1]+=n;p[i+2]+=n
  }
- for(let i=0;i<95;i++){let x=rnd()*w,y=h*(.39+rnd()*.32);glow(x,y,60+rnd()*325,2+rnd()*20,[[0,'#e3d6ff0e'],[1,'#b199ff00']])}
- glow(cx,cy,r*2.5,r*2.5,[[0,'#d6caff'],[.39,'#dac5ff'],[.43,'#ae76ffbb'],[.55,'#955aff45'],[1,'#9965ff00']]);
- ctx.beginPath();ctx.arc(cx,cy,r,0,pi*2);
- ctx.fillStyle=gradient(ctx.createRadialGradient(cx+r*.19,cy-r*.28,0,cx,cy,r),[[0,'#0b0b18'],[.8,'#121024'],[.95,'#191330'],[1,'#352654']]);ctx.fill();
- ctx.strokeStyle=gradient(ctx.createLinearGradient(cx-r,cy+r,cx+r,cy-r),[[0,'#fff'],[.27,'#eedfff'],[.62,'#c2a1ff'],[1,'#a174ff33']]);ctx.lineWidth=1.8;ctx.stroke();
- const fx=cx-r*.64,fy=cy+r*.765;
- for(const [a,b] of [[r*.54,r*.48],[r*.78,2],[3,r*.43]])glow(fx,fy,a,b,[[0,'#fff'],[.1,'#fff6ffbf'],[1,'#eecfff00']]);
- const line=h*.73;
- for(let i=0;i<2700;i++){
- let x=rnd()*w,y=rnd()*(h-line);ctx.fillStyle='rgba(205,183,255,'+rnd()*.12+')';ctx.fillRect(x,line+y,rnd()*(11+y*.34),.3+rnd()*.7)
+ g.putImageData(im,0,0)
  }
- for(let layer=0;layer<6;layer++){
- const colors=['#62567e','#4b4168','#302b4d','#1c1b32','#101023','#090911'];
- const n=Math.ceil(w/2),k=layer,heights=new Float32Array(n+1);
- for(let f=1;f<190;f*=2){
- let a=rnd(),b=rnd();for(let i=0;i<=n;i++){
- if(i&&Math.floor(i/n*f)!==Math.floor((i-1)/n*f)){a=b;b=rnd()}
- const u=(i/n*f)%1;heights[i]+=(a*(1-u)+b*u-.5)/Math.pow(f,.8)
- }}
- ctx.beginPath();const floor=line+k*k*h*.0064;
- ctx.moveTo(0,floor);
- for(let i=0;i<=n;i++){
- const x=i/n,edge=Math.pow(Math.abs(x-.5)*2,1.25),v=heights[i],mount=(.36-.033*k+v*.34+.037*Math.cos(24*x+k))*edge;
- const y=Math.min(floor,floor-h*mount-h*(.092-k*.035)+rnd()*1.5);
- ctx.lineTo(x*w,y);
- if(k>=3&&rnd()<.65&&y<floor-4){
- let a=(1+rnd()**2*edge*5)*(k-2)**1.75;
- ctx.lineTo(x*w-1,y-a*.4);ctx.lineTo(x*w,y-a);ctx.lineTo(x*w+1.5,y-a*.3);ctx.lineTo(x*w+1,y);
- }}
- ctx.lineTo(w,floor);ctx.closePath();ctx.fillStyle=colors[k];ctx.fill();
- if(k<4)glow(cx,floor,w*.76,h*.096,[[0,'#d6baff47'],[1,'#9a87ff00']]);
+ g.fillStyle='#0c0b12';g.fillRect(0,0,W,H)
+ g.save();if(mobile){let base=document.querySelector(".format").getBoundingClientRect().bottom+scrollY+9;g.translate(0,base-(H-base)*.57);g.scale(W/1440,(H-base)*1.5/900)}else g.scale(W/1440,H/900)
+ function wave(t){
+ g.beginPath();g.moveTo(-50,308+350*t)
+ g.bezierCurveTo(262,294+540*t,308+236*t,936-67*t,756,770-121*t)
+ g.bezierCurveTo(1112,624-184*t,1170+84*t,346+645*t,1490,286+364*t)
  }
- ctx.fillStyle=gradient(ctx.createLinearGradient(0,h*.72,0,h),[[0,'#09090e00'],[.7,'#09090eac'],[1,'#09090e']]);ctx.fillRect(0,h*.72,w,h*.28);
+ g.globalCompositeOperation='lighter'
+ for(let i=0;i<8;i++){wave(i/8);g.strokeStyle='rgba(56,40,122,.16)';g.lineWidth=64;g.filter='blur(46px)';g.stroke()}
+ g.filter='none'
+ for(let i=0;i<330;i++){
+ const t=i/329;wave(t)
+ g.strokeStyle='rgba('+(139+90*t)+','+(116+70*t)+',255,'+(.018+.13*rnd()+.65*Math.pow(Math.sin(6.28*t),22))+')'
+ g.lineWidth=.49+rnd()*.52;g.stroke()
+ }
+ g.restore();paper(20)
 }
-let timer;new ResizeObserver(()=>{clearTimeout(timer);timer=setTimeout(draw,60)}).observe(document.body);draw()
+
+let later;window.addEventListener('resize',()=>{clearTimeout(later);later=setTimeout(drawArt,100)})
+ // Keep native focus, keyboard activation and the existing host permissions.
+ $('brand').onclick=()=>active?$('leave').click():window.scrollTo(0,0);
+ $('choose').querySelector('i').innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M2 7V5.5a2 2 0 0 1 2-2h4.2l3.2 3H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7Z"/><path d="M10 10.4v6.2l5-3.1z"/></svg>';
+ function refresh(){
+   const note=document.querySelector('.format [data-en]');
+   note.textContent=t('ou dépose un fichier ici',note.dataset.en);
+   label('leave',t('Quitter','Leave'));
+   label('progress',t('Position','Position'));
+   label('volume','Volume');
+   label('brand',t('Kinora · Accueil','Kinora · Home'));
+   if (!active) drawArt();
+ }
+ $('lang').addEventListener('click',refresh);
+ new MutationObserver(()=>{
+   if(active){
+     $('scene').width=1;
+     scrollTo(0,0);
+   }
+ }).observe($('room'),{attributes:true,attributeFilter:['hidden']});
+ if(localFile)document.body.classList.add('local');
+ refresh();
 })();
