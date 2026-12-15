@@ -323,7 +323,28 @@ function audioOK(t){
    ((t.codec==='A_AAC'&&t.private.length>=2&&t.private.length<100)||t.codec==='A_MPEG/L3'||(t.codec==='A_OPUS'&&t.private.length>=19))
 }
 function videoOK(t){
- return t&&!t.encoded&&t.width>0&&t.height>0&&t.width<=65535&&t.height<=65535&&t.private[0]===1&&['V_MPEG4/ISO/AVC','V_MPEGH/ISO/HEVC'].includes(t.codec)
+ return t&&!t.encoded&&t.frames.some(f=>f.key)&&t.width>0&&t.height>0&&t.width<=65535&&t.height<=65535&&t.private[0]===1&&['V_MPEG4/ISO/AVC','V_MPEGH/ISO/HEVC'].includes(t.codec)
+}
+
+// A preferred Matroska track can be a still or a low-resolution preview.
+// Only compare pixel counts between streams spanning most of the programme.
+function rankVideos(tracks){
+ const videos=tracks.filter(t=>t.kind===1&&t.frames.length);
+ let longest=0;
+ for(const t of videos){
+   let first=Infinity,last=-Infinity;
+   for(const frame of t.frames){first=Math.min(first,frame.pts);last=Math.max(last,frame.pts)}
+   t.span=last-first;
+   longest=Math.max(longest,t.span)
+ }
+ for(const t of videos)t.fullLength=t.frames.length>1&&t.span>=longest*.9;
+ const area=t=>(t.width||0)*(t.height||0);
+ // Stable ties retain the Matroska default flag and original order.
+ return videos.sort((a,b)=>Number(b.fullLength)-Number(a.fullLength)||
+   (a.fullLength?area(b)-area(a):b.span-a.span))
+}
+function videoInfo(t){
+ return {id:t.id,w:t.width,h:t.height,codec:String(t.codec||'').slice(0,60),name:t.name||'',compatible:!!videoOK(t),fullLength:t.fullLength}
 }
 
 // Re-encode only when the host explicitly selects stereo AAC.
@@ -361,11 +382,11 @@ async function handle({data}){
  if(data.file){
    const reader=new Reader(data.file,percent=>postMessage({percent}));
    const tracks=await reader.parse();
-   const video=tracks.find(t=>t.kind===1&&t.frames.length);
+   const videos=rankVideos(tracks),video=videos[0];
    requireValid(video,'video');
    const audio=tracks.filter(t=>t.kind===2&&t.frames.length);
    let origin=video.frames[0].pts;
-   for(const t of [video,...audio])for(const s of t.frames)origin=Math.min(origin,s.pts);
+   for(const t of [...videos,...audio])for(const s of t.frames)origin=Math.min(origin,s.pts);
    const subs=[],images=new Map(),unreadable=[];
    for(const tr of reader.entries.filter(t=>t.kind===17)){
      try{
@@ -382,8 +403,8 @@ async function handle({data}){
    }
    const unsupportedSubs=unreadable.length;
    reader.data=bytes(0);
-   session={file:data.file,video,audio,origin,images};
-   postMessage({catalog:{audio:audio.map(describe),subs,unsupportedSubs,unreadable,video:video.codec,canPack:!!videoOK(video),audioTotal:reader.entries.filter(t=>t.kind===2).length}});
+   session={file:data.file,videos,audio,origin,images};
+   postMessage({catalog:{audio:audio.map(describe),subs,unsupportedSubs,unreadable,video:video.codec,videos:videos.map(videoInfo),canPack:!!videoOK(video),audioTotal:reader.entries.filter(t=>t.kind===2).length}});
    return
  }
  if(data.bitmap){
@@ -391,17 +412,22 @@ async function handle({data}){
    try{picture=await pictureAt(session,data.id,data.ms)}catch{picture={error:true}}
    postMessage({bitmap:data.bitmap,picture});return
  }
- const {file,video,audio,origin}=session;
+ const {file,videos,audio,origin}=session;
+ const video=data.videoId==null?videos[0]:videos.find(t=>t.id===data.videoId);
  const chosen=audio.find(t=>t.id===data.id);
  requireValid(videoOK(video),'video');
  requireValid(!audio.length||chosen,'audio');
  let sound=chosen,extra;
+ if(!data.stereo)session.converted=null;
  if(chosen&&data.stereo){
-   try{({sound,extra}=await convertSound(file,chosen))}catch{throw Error('aac')}
+   try{
+     if(session.converted?.id!==chosen.id)session.converted={id:chosen.id,...await convertSound(file,chosen)};
+     ({sound,extra}=session.converted)
+   }catch{throw Error('aac')}
  }
  requireValid(!sound||audioOK(sound),'audio');
  const result=mp4(file,sound?[video,sound]:[video],origin,extra);
- postMessage({result,id:data.id,stereo:!!data.stereo})
+ postMessage({result,id:data.id,videoId:video.id,stereo:!!data.stereo})
 }
-if(typeof module!=='undefined')module.exports={Reader,mp4,vtt,readADTS,handle,unpack,pictureAt};
+if(typeof module!=='undefined')module.exports={rankVideos,Reader,mp4,vtt,readADTS,handle,unpack,pictureAt};
 else self.onmessage=e=>handle(e).catch(err=>postMessage({error:err.message||'invalid'}));

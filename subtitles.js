@@ -168,7 +168,7 @@ function externalVtt(name,raw){
 function listSubs(){
  const all=[...(catalog?.subs||[]),...extras,...(catalog?.unreadable||[])];
  current.subs=all.map(({id,lang,name,codec,picture,unsupported})=>({id,lang,name,codec,picture:!!picture,unsupported:!!unsupported}));
- refreshTracks();broadcast({op:'tracks',key:current.key,subs:current.subs,scanned:current.scanned})
+ refreshTracks();broadcast({op:'tracks',key:current.key,subs:current.subs,scanned:current.scanned,videos:current.videos})
 }
 async function importSub(file,share){
  const source=current?.sourceId;

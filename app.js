@@ -14,7 +14,7 @@ subs:'M2 5h20v14H2ZM6 11h2M12 11h6M6 15h8M17 15h1'
 };
 function icon(name){return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+icons[name]+'"/></svg>'}
 document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon));
-const en={shareSubs:'Share subtitles',audio:'Audio',subtitles:'Subtitles',help:'How it works',create:'Create a screening',choose:'Choose a video',drop:'or drop your files here',join:'Join a screening',invite:'Invite',leave:'Leave',resume:'Enable playback',queue:'Playlist',add:'Add videos',private:'Peer-to-peer connection',beta:'Test version'};
+const en={video:'Video',shareSubs:'Share subtitles',audio:'Audio',subtitles:'Subtitles',help:'How it works',create:'Create a screening',choose:'Choose a video',drop:'or drop your files here',join:'Join a screening',invite:'Invite',leave:'Leave',resume:'Enable playback',queue:'Playlist',add:'Add videos',private:'Peer-to-peer connection',beta:'Test version'};
 let english=localStorage.getItem('kinora-language')==='en';
 const t=(fr,en)=>english?en:fr;
 const v=$('video'), modal=$('modal'), input=$('field'), nick=$('nick');
@@ -140,11 +140,14 @@ function hostSize(){
  return null
 }
 function dimensions(size){return size?size.w+' × '+size.h:'…'}
+function fileVideos(){
+ return current?.mkv&&Array.isArray(current.videos)?current.videos.slice(0,64).filter(validSize):[]
+}
 function renderResolution(){
  const button=$('quality'),source=hostSize();
  const mismatch=!!(source&&measured&&(source.w!==measured.w||source.h!==measured.h));
  const caption=t('Hôte ','Host ')+dimensions(source)+(host?'':'  ·  '+t('Toi ','You ')+dimensions(measured));
- button.hidden=!measured&&!source;
+ button.hidden=!measured&&!source&&!fileVideos().length;
  if(button.textContent!==caption)button.textContent=caption;
  button.dataset.mismatch=String(mismatch);
  label('quality',caption+' — '+t('Détails de la vidéo','Video details'))
@@ -165,10 +168,28 @@ $('quality').onclick=()=>{
  const source=hostSize();
  const lines=[t('Lecteur de l’hôte  ','Host player  ')+dimensions(source)];
  if(!host)lines.push(t('Ton lecteur  ','Your player  ')+dimensions(measured));
+ const videos=fileVideos(),selected=videos.find(tr=>tr.id===current?.videoId);
+ if(videos.length){
+   lines.push(t('Pistes du MKV','MKV video tracks'));
+   for(const tr of videos)lines.push((tr===selected?'✓ ':'')+videoTitle(tr));
+   if(current.type==='mkv')lines.push(t('Lecture directe · piste choisie par le navigateur','Direct playback · browser-selected track'))
+ }
  if(current?.size)lines.push(t('Fichier  ','File  ')+(current.size/1000000).toLocaleString(english?'en':'fr',{maximumFractionDigits:1})+t(' Mo',' MB'));
- let note=t('Kinora transmet le fichier original. Le plein écran change la taille d’affichage, pas la résolution de la vidéo.','Kinora sends the original file. Fullscreen changes the display size, not the video resolution.');
+ let note=t('Kinora transmet la vidéo sans la réencoder. Le plein écran change la taille d’affichage, pas la résolution de la vidéo.','Kinora sends the video without re-encoding it. Fullscreen changes the display size, not the video resolution.');
  if(!source&&!host)note=t('Si la résolution de l’hôte ne s’affiche pas, demande-lui de recharger Kinora et de recréer la séance.','If the host resolution stays unknown, ask the host to reload Kinora and start a new screening.');
  else if($('quality').dataset.mismatch==='true')note=t('Les lecteurs indiquent deux résolutions différentes. Rejoins à nouveau la séance dans un navigateur à jour et compare ces valeurs.','The players report different resolutions. Rejoin in an up-to-date browser and compare again.');
+ else if(videos.length>1&&source&&videos.some(tr=>tr.fullLength&&tr.w*tr.h>source.w*source.h)){
+   note=t('Le MKV contient une piste de plus grande résolution. L’hôte peut vérifier les pistes disponibles dans le menu Vidéo.','The MKV contains a higher-resolution track. The host can check available tracks in the Video menu.')
+ }
+ else if(videos.length===1&&source&&source.w===videos[0].w&&source.h===videos[0].h&&source.h<720){
+   note=t('La seule piste vidéo détectée dans ce MKV a cette résolution. Pour obtenir plus de détails, il faut une source de meilleure qualité.','This is the resolution of the only video track detected in this MKV. More detail requires a higher-quality source.')
+ }
+ else if(videos.length&&source&&!videos.some(tr=>tr.w===source.w&&tr.h===source.h)){
+   note=t('Les dimensions indiquées par le MKV et le lecteur diffèrent. Vérifiez la piste dans VLC et comparez le mode MP4 et la lecture directe.','The MKV and player dimensions differ. Check the track in VLC and compare MP4 mode with direct playback.')
+ }
+ else if(current?.mkv&&!current.scanned){
+   note=t('Les dimensions des pistes du MKV ne sont pas encore disponibles. Vérifiez le résultat de l’analyse sous le lecteur.','MKV track dimensions are not yet available. Check the analysis below the player.')
+ }
  else if(source&&source.h<720)note=t('Le lecteur de l’hôte indique moins de 720 pixels de hauteur. Pour une séance en Full HD, vérifiez les dimensions du fichier chez l’hôte et choisissez la version 1920 × 1080.','The host player reports fewer than 720 pixels in height. For Full HD, check the host file dimensions and select the 1920 × 1080 copy.');
  promptBox(t('Résolution vidéo','Video resolution'),lines.join('\n')+'\n\n'+note)
 };
@@ -337,7 +358,7 @@ async function prepareViewer(){
 function receive(m){
  if(!active||!m)return;
  if(m.op==='end'){fail(t('Salon fermé, verrouillé ou accès interrompu.','Room closed, locked or access ended.'));return}
- if(m.op==='tracks'&&m.key===current?.key&&Array.isArray(m.subs)){current.subs=m.subs;current.scanned=!!m.scanned;refreshTracks();return}
+ if(m.op==='tracks'&&m.key===current?.key&&Array.isArray(m.subs)){current.subs=m.subs;current.scanned=!!m.scanned;if(Array.isArray(m.videos))current.videos=m.videos;refreshTracks();renderResolution();return}
  if(m.op==='caption'){receiveCaption(m);return}
  if(m.op==='state'){
    net='ready';

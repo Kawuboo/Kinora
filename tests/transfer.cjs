@@ -90,6 +90,26 @@ async function run(){
  assert.ok(Buffer.from(await mkv.arrayBuffer()).equals(data.subarray(100,2100176)));
  assert.equal(g.run('pending.size'),0);
  console.log('PASS MP4, WebM and MKV MIME, mixed playlist, MKV range and original bytes');
+ const videos=[{id:6,w:1920,h:1080,codec:'V_MPEG4/ISO/AVC',compatible:true,fullLength:true},{id:1,w:640,h:640,codec:'V_MPEG4/ISO/AVC',compatible:true,fullLength:true}];
+ h.context.videoList=videos;
+ h.run("current.videos=videoList;current.mkv=true;current.scanned=true;catalog={videos:videoList,subs:[],audio:[],canPack:true};listSubs()");
+
+ await new Promise(r=>setImmediate(r));
+ assert.equal(g.run('fileVideos().length'),2);
+ assert.equal(h.elements.videoLabel.hidden,false);
+ assert.equal(g.elements.videoLabel.hidden,true);
+ h.run("v.videoWidth=v.videoHeight=640;v.emit_loadeddata();$('quality').onclick()");
+ assert.ok(h.elements.description.textContent.includes('1920 × 1080'));
+ assert.ok(h.elements.description.textContent.includes('640 × 640'));
+ h.run("swapMedia(new Blob(['HD bytes']),'',true,6);v.videoWidth=1920;v.videoHeight=1080;v.emit_loadeddata()");
+ await new Promise(r=>setImmediate(r));
+ assert.equal(g.run('current.videoId'),6);
+ assert.equal(g.elements.videoLabel.hidden,true);
+ assert.equal(await (await request('')).text(),'HD bytes');
+ g.run("v.videoWidth=1920;v.videoHeight=1080;v.emit_loadeddata();$('quality').onclick()");
+ assert.ok(g.elements.description.textContent.includes('✓ Piste 6 · 1920 × 1080'));
+ assert.equal(g.elements.quality.dataset.mismatch,'false');
+ console.log('PASS MKV video selection is host-only, selected dimensions and bytes reach viewer');
  const lines='WEBVTT\\n\\n00:00:00.200 --> 00:00:02.000\\nBonjour!\\n'.repeat(130);
  h.context.vttText=lines;
  h.run("catalog={subs:[{id:8,vtt:vttText}],audio:[]};current.subs=[{id:8,codec:'S_TEXT/UTF8',lang:'fra'}];broadcast({op:'tracks',key:current.key,subs:current.subs})");

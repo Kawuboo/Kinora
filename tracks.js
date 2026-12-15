@@ -15,14 +15,27 @@ function trackTitle(item,i){
 function option(select,value,name,disabled=false){
  const item=document.createElement('option');item.value=value;item.textContent=name;item.disabled=disabled;select.append(item)
 }
+function videoTitle(track){
+ const codecs={'V_MPEG4/ISO/AVC':'H.264','V_MPEGH/ISO/HEVC':'HEVC','V_VP9':'VP9','V_AV1':'AV1'};
+ return [t('Piste ','Track ')+track.id,validSize(track)?dimensions(track):'…',codecs[track.codec]||track.codec,track.name].filter(Boolean).join(' · ')
+}
 function refreshTracks(){
  const enabled=!!current;
  $('tracks').hidden=!enabled;
  if(!enabled)return;
  const audio=$('audioChoice'),captions=$('subChoice');
+ const video=$('videoChoice'),videos=host?catalog?.videos||[]:[];
+ $('videoLabel').hidden=videos.length<2;
+ video.replaceChildren();
+ if(videos.length>1){
+   option(video,'',t('MKV · Choix du navigateur','MKV · Browser selection'));
+   for(const track of videos)option(video,String(track.id),videoTitle(track)+(track.compatible?'':t(' · Mode MP4 indisponible',' · MP4 unavailable')),!track.compatible);
+   video.value=String(current.videoId??'');
+   video.disabled=processing||!videos.some(tr=>tr.compatible)
+ }
  $('audioLabel').hidden=!host||!current.mkv;
  $('shareSubs').hidden=!host;
- $('convert').hidden=!host||!catalog?.canPack;
+ $('convert').hidden=!host||(!catalog?.canPack&&current.type!=='mp4');
  $('convert').disabled=processing;
  $('convert').textContent=current.type==='mp4'?t('Revenir au MKV','Restore MKV'):t('Mode MP4','MP4 mode');
  audio.replaceChildren();captions.replaceChildren();
@@ -41,7 +54,7 @@ function refreshTracks(){
    option(audio,String(a.id),trackTitle(a,i),!a.compatible);
    option(audio,'aac-'+a.id,trackTitle(a,i)+t(' → AAC stéréo',' → Stereo AAC'))
  });
- audio.disabled=processing||!catalog?.canPack||!choices.length;
+ audio.disabled=processing||(!catalog?.canPack&&!current.videoId)||!choices.length;
  audio.value=current.audio||''
 }
 function trackNote(msg){$('trackNote').textContent=msg}
@@ -54,7 +67,7 @@ function analyzeFile(file){
  scanning=true;
  const error=()=>{stopAnalysis();trackNote(t('Analyse MKV indisponible. Essaie un MP4 H.264/AAC.','MKV scan unavailable. Try MP4 H.264/AAC.'));refreshTracks()};
  try{
-   const worker=mkvWorker=new Worker('./matroska.js?v=2');
+   const worker=mkvWorker=new Worker('./matroska.js?v=3');
    worker.onerror=()=>{if(mkvWorker===worker)error()};
    worker.onmessage=({data:m})=>{
      if(worker!==mkvWorker)return;
@@ -69,6 +82,7 @@ function analyzeFile(file){
      }
      if(m.catalog){
        scanning=false;catalog=m.catalog;current.scanned=true;
+       current.videos=catalog.videos;renderResolution();
        listSubs();
        const notes=[];
        if(!catalog.canPack)notes.push(t('Mode MP4 indisponible pour cette vidéo.','MP4 mode unavailable for this video.'));
@@ -76,16 +90,18 @@ function analyzeFile(file){
        if(catalog.audioTotal&&!catalog.audio.some(a=>a.compatible))notes.push(t('Choisis une piste AAC stéréo dans le menu Son.','Select a stereo AAC option under Audio.'));
        if(!notes.length)notes.push(t('Le son choisi par l’hôte s’applique à la séance.','Audio selection applies to the whole room.'));
        trackNote(notes.join(' '));
+       const multiple=catalog.videos.length>1&&catalog.canPack;
        const auto=catalog.video==='V_MPEG4/ISO/AVC'&&v.paused&&!v.currentTime&&
          (!catalog.audioTotal||catalog.audio.some(a=>a.compatible&&a.codec==='A_AAC'));
-       if(auto||v.error||v.readyState>=1&&!v.videoWidth||(!v.readyState&&!v.canPlayType('video/x-matroska')))tryCompatibility();
+       if(multiple||auto||v.error||v.readyState>=1&&!v.videoWidth||(!v.readyState&&!v.canPlayType('video/x-matroska')))tryCompatibility();
        return
      }
      if(m.result){
        processing=false;
        const chosen=catalog.audio.find(a=>a.id===m.id);
-       swapMedia(m.result,chosen?(m.stereo?'aac-':'')+chosen.id:'',true);
-       trackNote(t('Mode MP4 · Image d’origine.','MP4 mode · Original video.')+(chosen?' '+trackTitle(chosen,catalog.audio.indexOf(chosen))+(m.stereo?' → AAC':''):''))
+       swapMedia(m.result,chosen?(m.stereo?'aac-':'')+chosen.id:'',true,m.videoId);
+       const packed=catalog.videos.find(tr=>tr.id===m.videoId);
+       trackNote(t('Mode MP4 · Vidéo sans réencodage','MP4 mode · Original video')+(packed?' · '+dimensions(packed):'')+(chosen?' · '+trackTitle(chosen,catalog.audio.indexOf(chosen))+(m.stereo?' → AAC':''):''))
      }
    };
    worker.postMessage({file})
@@ -101,15 +117,15 @@ function tryCompatibility(){
  }
  packAudio(track?.id??null,false)
 }
-function packAudio(id,stereo){
+function packAudio(id,stereo,videoId=current.videoId){
  if(!mkvWorker||processing)return;
  attempted=true;processing=true;refreshTracks();
  trackNote(stereo?t('Préparation du son en local…','Preparing audio locally…'):t('Préparation du MP4 sans réencodage…','Preparing MP4 without re-encoding…'));
- mkvWorker.postMessage({id,stereo})
+ mkvWorker.postMessage({id,stereo,videoId})
 }
-function swapMedia(blob,choice,packed){
+function swapMedia(blob,choice,packed,videoId=null){
  const pos=v.currentTime||0,play=!v.paused&&!v.error;
- sourceFile=blob;current={...current,key:uid(),type:packed?'mp4':'mkv',size:blob.size,audio:choice};
+ sourceFile=blob;current={...current,key:uid(),type:packed?'mp4':'mkv',size:blob.size,audio:choice,videoId};
  const url=URL.createObjectURL(packed?blob:blob.slice(0,blob.size,'video/x-matroska'));
  if(src)URL.revokeObjectURL(src);
  src=url;resumeAt={pos,play};setVideo(src);hostStatus();refreshTracks();broadcast(state(true))
@@ -174,6 +190,26 @@ function receiveCaption(m){
 function bindTrackMenus(){
  bindImports();
  $('convert').onclick=()=>{if(current.type==='mp4')restoreSource();else{attempted=false;tryCompatibility()}};
+ $('videoChoice').onchange=e=>{
+   if(!host||!catalog||processing)return;
+   const value=e.target.value;
+   if(!value){if(current.type==='mp4')restoreSource();return}
+   const selected=catalog.videos.find(track=>track.compatible&&String(track.id)===value);
+   if(!selected){refreshTracks();return}
+   const previous=current.audio||'';
+   const audio=previous?catalog.audio.find(a=>a.id===Number(previous.replace('aac-',''))):
+     catalog.audio.find(a=>a.compatible&&a.codec==='A_AAC')||catalog.audio.find(a=>a.compatible);
+   if(catalog.audioTotal&&!audio){
+     refreshTracks();
+     if(!catalog.audio.length){
+       trackNote(t('Aucune piste audio exploitable.','No usable audio track.'));return
+     }
+     const key=current.key,first=catalog.audio[0];
+     promptBox(t('Préparer le son en AAC','Prepare stereo AAC'),t('Cette vidéo nécessite une conversion audio. Kinora chargera FFmpeg (environ 31 Mo) et convertira la première piste en stéréo sur ton appareil.','This video requires audio conversion. Kinora will load FFmpeg (about 31 MB) and convert the first audio track to stereo on your device.'),t('Préparer','Prepare'),()=>{if(current?.key===key)packAudio(first.id,true,selected.id)});
+     return
+   }
+   packAudio(audio?.id??null,previous.startsWith('aac-'),selected.id)
+ };
  $('audioChoice').onchange=e=>{
    const option=e.target.value;
    if(!option){if(current.type==='mp4')restoreSource();return}
